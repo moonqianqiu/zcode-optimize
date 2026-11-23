@@ -41,6 +41,8 @@ start.bat --inject
 
 - 注入/还原前请从托盘完全退出 ZCode。
 - 注入流程：备份 → 解包 → 注入 → 重新打包 → 校验 → 替换，需要几分钟。
+- 注入结束后自动清理临时目录 `%TEMP%\zcode_model_puller`（成功或失败都会清理）。
+- 交互菜单输入 `q`（不区分大小写）退出。
 - ZCode 不在默认位置时，用环境变量指定：`set ZCODE_APP=D:\path\to\Zcode`。
 
 ## 按钮工作流程
@@ -58,12 +60,12 @@ start.bat --inject
 
 ## 备份与还原
 
-首次注入会在 `<ZCode 安装目录>\resources\` 下生成：
+首次注入会在工具目录下的 `.backup\` 中生成（不写入 ZCode 安装目录）：
 
-- `app.asar.original.bak`
-- `app.asar.unpacked.original.bak`
+- `.backup\app.asar.original.bak`
+- `.backup\app.asar.unpacked.original.bak`
 
-`python run.py --restore` 会把两者恢复为原始状态。
+`python run.py --restore` 会把两者恢复为原始状态。删除 `.backup\` 后需先重装或修复 ZCode 才能再次注入。
 
 ## 项目结构
 

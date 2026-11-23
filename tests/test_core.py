@@ -102,3 +102,36 @@ def test_build_patches():
     preload_patch = inject_tool.build_preload_patch("ipc")
     assert 'ipc.ipcRenderer.invoke("zcode:puller:write-provider-config"' in preload_patch
     assert "readProviderConfigFile" in preload_patch
+
+
+def test_cleanup_temp(tmp_path, monkeypatch):
+    tmp = tmp_path / "zcode_model_puller"
+    monkeypatch.setattr(inject_tool, "TMP_DIR", tmp)
+    (tmp / "extract").mkdir(parents=True)
+    inject_tool.cleanup_temp()
+    assert not tmp.exists()
+    inject_tool.cleanup_temp()  # 目录已不存在时不应报错
+
+
+def test_backup_goes_to_backup_dir(tmp_path, monkeypatch):
+    asar = tmp_path / "resources" / "app.asar"
+    asar.parent.mkdir()
+    bak = tmp_path / ".backup" / "app.asar.original.bak"
+    _write_asar(asar, {"out/main/index.js": "x"})
+
+    monkeypatch.setattr(inject_tool, "ASAR_FILE", asar)
+    monkeypatch.setattr(inject_tool, "BACKUP_DIR", tmp_path / ".backup")
+    monkeypatch.setattr(inject_tool, "ASAR_BAK_FILE", bak)
+    monkeypatch.setattr(inject_tool, "UNPACKED_DIR", tmp_path / "resources" / "app.asar.unpacked")
+    monkeypatch.setattr(inject_tool, "UNPACKED_BAK_DIR", tmp_path / ".backup" / "app.asar.unpacked.original.bak")
+
+    assert inject_tool.backup_asar() is True
+    assert bak.is_file()
+    assert not (tmp_path / "resources" / "app.asar.original.bak").exists()
+    # 第二次直接复用已有备份
+    assert inject_tool.backup_asar() is True
+
+    # 已注入但没有备份：拒绝继续
+    _write_asar(asar, {"out/renderer/zcode-model-puller.js": "x"})
+    bak.unlink()
+    assert inject_tool.backup_asar() is False

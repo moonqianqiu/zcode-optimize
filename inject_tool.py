@@ -62,9 +62,12 @@ def find_app_dir(environ=None):
 APP_DIR = find_app_dir()
 RESOURCES_DIR = APP_DIR / "resources" if APP_DIR else None
 ASAR_FILE = RESOURCES_DIR / "app.asar" if RESOURCES_DIR else None
-ASAR_BAK_FILE = RESOURCES_DIR / "app.asar.original.bak" if RESOURCES_DIR else None
 UNPACKED_DIR = RESOURCES_DIR / "app.asar.unpacked" if RESOURCES_DIR else None
-UNPACKED_BAK_DIR = RESOURCES_DIR / "app.asar.unpacked.original.bak" if RESOURCES_DIR else None
+
+# 备份放在工具目录下的 .backup，不写进 ZCode 安装目录
+BACKUP_DIR = SCRIPT_DIR / ".backup"
+ASAR_BAK_FILE = BACKUP_DIR / "app.asar.original.bak"
+UNPACKED_BAK_DIR = BACKUP_DIR / "app.asar.unpacked.original.bak"
 
 
 def run(cmd):
@@ -189,6 +192,7 @@ def asar_has_marker(asar_path):
 def backup_unpacked():
     if not UNPACKED_DIR.is_dir():
         return
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     if UNPACKED_BAK_DIR.exists():
         shutil.rmtree(UNPACKED_BAK_DIR)
     shutil.copytree(UNPACKED_DIR, UNPACKED_BAK_DIR)
@@ -200,9 +204,11 @@ def backup_asar():
         if not ASAR_BAK_FILE.exists():
             if injected:
                 print("❌ 当前 app.asar 已被注入，但找不到原版备份。")
+                print(f"   备份目录: {BACKUP_DIR}")
                 print("   请先重装或修复 ZCode，再重新注入。")
                 return False
             print("📦 正在创建原版备份（首次执行）...")
+            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ASAR_FILE, ASAR_BAK_FILE)
             backup_unpacked()
             print(f"  ✅ 备份已保存: {ASAR_BAK_FILE}")
@@ -391,7 +397,7 @@ def build_preload_patch(ipc_var):
 # --------------------------------------------------------------------------
 
 def official_unpacked_files():
-    target = ASAR_BAK_FILE if ASAR_BAK_FILE and ASAR_BAK_FILE.exists() else ASAR_FILE
+    target = ASAR_BAK_FILE if ASAR_BAK_FILE.exists() else ASAR_FILE
     if not target or not target.exists():
         return set()
     try:
@@ -440,7 +446,20 @@ def syntax_check(path, label):
 # 主流程
 # --------------------------------------------------------------------------
 
+def cleanup_temp():
+    if TMP_DIR.exists():
+        shutil.rmtree(TMP_DIR, ignore_errors=True)
+        print(f"  🧹 已清理临时目录: {TMP_DIR}")
+
+
 def install_injection():
+    try:
+        return _install_injection()
+    finally:
+        cleanup_temp()
+
+
+def _install_injection():
     if not check_prerequisites():
         return False
     if zcode_running():
@@ -554,7 +573,6 @@ def install_injection():
             print("   可运行 python inject_tool.py --restore 还原")
             return False
 
-    shutil.rmtree(WORK_DIR, ignore_errors=True)
     print("\n🎉 注入成功！")
     print("💡 请完全退出 ZCode 后重新打开，进入「设置 → 模型设置 → 自定义供应商」查看新按钮。")
     return True

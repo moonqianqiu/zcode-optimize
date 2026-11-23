@@ -28,15 +28,15 @@ def main():
         print("=" * 50)
         print("  [1] 注入「⚡️ 自动拉取模型」按钮")
         print("  [2] 还原 ZCode 原版")
-        print("  [0] 退出")
+        print("  [q] 退出")
         print("=" * 50)
-        choice = input("请选择功能编号 [0-2]: ").strip()
+        choice = input("请选择功能编号 [1/2/q]: ").strip().lower()
 
         if choice == "1":
             install_injection()
         elif choice == "2":
             restore_asar()
-        elif choice in ["0", "q", "exit"]:
+        elif choice == "q":
             print("👋 再见！")
             return 0
         else:
