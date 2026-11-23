@@ -45,4 +45,4 @@ def main():
 
 if __name__ == "__main__":
     result = main()
-    sys.exit(0 if result is None or result is True else 1)
+    sys.exit(1 if result is False else 0)

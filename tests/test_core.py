@@ -95,6 +95,10 @@ def test_build_patches():
     main_patch = inject_tool.build_main_patch("ipc")
     assert 'ipc.handle("zcode:puller:read-provider-config"' in main_patch
     assert 'ipc.handle("zcode:puller:fetch-models-from-url"' in main_patch
+    # 模型元数据随拉取结果一起返回，供前端自动填充上下文/思考档位/能力
+    assert "context_window" in main_patch
+    assert "reasoning_levels" in main_patch
+    assert "meta:meta" in main_patch
     preload_patch = inject_tool.build_preload_patch("ipc")
     assert 'ipc.ipcRenderer.invoke("zcode:puller:write-provider-config"' in preload_patch
     assert "readProviderConfigFile" in preload_patch

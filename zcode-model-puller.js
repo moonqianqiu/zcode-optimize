@@ -1,10 +1,11 @@
 /**
  * ZCode 自定义模型供应商 - 自动拉取模型列表插件 (开源旗舰版)
  * 1. 极致现代视觉：精致高级渐变质感按钮（自适应深浅主题、悬停微光与物理动效）
- * 2. 100% 精准识别：外部已展示模型标注「已添加」并不勾选，未展示新模型标注「新模型」并默认勾选
- * 3. 完美交互：滚动位置丝毫不动，搜索就地过滤
- * 4. 自动原生刷新：保存后自动触发官方刷新与组件重新装载，新模型卡片秒级呈现
- * 5. 跨进程安全 IPC 桥梁：原生无 CORS 限制、极速安全持久化
+ * 2. 100% 精准识别：配置中已有的模型禁止重复勾选，新模型默认不勾选
+ * 3. 自动配置：用 /models 返回的元数据填充上下文窗口、思考档位、模态与工具能力
+ * 4. 完美交互：滚动位置丝毫不动，搜索就地过滤
+ * 5. 自动原生刷新：保存后自动触发官方刷新与组件重新装载，新模型卡片秒级呈现
+ * 6. 跨进程安全 IPC 桥梁：原生无 CORS 限制、极速安全持久化
  */
 (() => {
   if (window.__ZCODE_MODEL_PULLER_LOADED_PRO__) return;
@@ -39,6 +40,9 @@
       --zpull-badge-new-bg: #ecfdf5;
       --zpull-badge-new-fg: #059669;
       --zpull-badge-new-border: #a7f3d0;
+      --zpull-badge-warn-bg: #fffbeb;
+      --zpull-badge-warn-fg: #b45309;
+      --zpull-badge-warn-border: #fde68a;
 
       /* 浅色模式：与官方「添加模型」同族的次级按钮 */
       --zpull-trigger-bg: #f4f4f5;
@@ -71,6 +75,9 @@
       --zpull-badge-new-bg: rgba(16, 185, 129, 0.15);
       --zpull-badge-new-fg: #10b981;
       --zpull-badge-new-border: rgba(16, 185, 129, 0.3);
+      --zpull-badge-warn-bg: rgba(245, 158, 11, 0.15);
+      --zpull-badge-warn-fg: #fbbf24;
+      --zpull-badge-warn-border: rgba(245, 158, 11, 0.3);
 
       /* 暗黑模式：与官方「添加模型」同族的次级按钮 */
       --zpull-trigger-bg: rgba(255, 255, 255, 0.08);
@@ -240,6 +247,10 @@
     .zcode-pull-mini-btn:hover {
       background: var(--zpull-btn-cancel-hover);
     }
+    .zcode-pull-mini-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
     .zcode-pull-list {
       flex: 1;
       max-height: 380px;
@@ -262,6 +273,16 @@
     }
     .zcode-pull-item:hover {
       background: var(--zpull-item-hover);
+    }
+    .zcode-pull-item-disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+    .zcode-pull-item-disabled:hover {
+      background: transparent;
+    }
+    .zcode-pull-item-disabled input[type="checkbox"] {
+      cursor: not-allowed;
     }
     .zcode-pull-item input[type="checkbox"] {
       margin-right: 12px;
@@ -292,6 +313,21 @@
       background: var(--zpull-badge-exists-bg);
       color: var(--zpull-badge-exists-fg);
       border: 1px solid var(--zpull-badge-exists-border);
+    }
+    .zcode-pull-badge-warn {
+      background: var(--zpull-badge-warn-bg);
+      color: var(--zpull-badge-warn-fg);
+      border: 1px solid var(--zpull-badge-warn-border);
+    }
+    .zcode-pull-hint {
+      display: none;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--zpull-badge-warn-fg);
+      background: var(--zpull-badge-warn-bg);
+      border: 1px solid var(--zpull-badge-warn-border);
+      border-radius: 8px;
+      padding: 7px 10px;
     }
     .zcode-pull-footer {
       padding: 14px 20px;
@@ -361,6 +397,8 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      white-space: pre-line;
+      max-width: min(720px, 92vw);
       animation: zcodeToastPop 0.25s ease-out;
     }
     @keyframes zcodeToastPop {
@@ -376,7 +414,7 @@
 
     const toast = document.createElement("div");
     toast.className = "zcode-custom-toast";
-    toast.innerHTML = message;
+    toast.textContent = message;
     document.body.appendChild(toast);
 
     setTimeout(() => {
@@ -548,42 +586,88 @@
     return { baseUrl, apiKey, storedApiKey };
   }
 
-  // 精准识别外部已存在的模型列表
-  async function getExistingModels(baseUrl, apiKey) {
-    const existing = new Set();
-
-    // 1. 扫描页面输入框中的模型 ID
-    const inputs = document.querySelectorAll("input");
-    for (const inp of inputs) {
-      const val = (inp.value || "").trim();
-      if (!val) continue;
-      if (val.startsWith("http://") || val.startsWith("https://") || val.startsWith("sk-")) {
-        continue;
-      }
-
-      const isFontMono = inp.classList.contains("font-mono");
-      const isModelPlaceholder =
-        (inp.placeholder || "").includes("模型") || (inp.placeholder || "").toLowerCase().includes("model");
-      const isInsideModelList = inp.closest(".divide-y, .divide-input-border, [class*='divide-']");
-
-      if (isFontMono || isModelPlaceholder || isInsideModelList) {
-        existing.add(val);
-      }
-    }
-
-    // 2. 结合 provider_config.json 辅助校验
+  // 配置里已声明的模型 ID（唯一权威来源）
+  async function getConfiguredModelIds(baseUrl, apiKey) {
+    const configIds = new Set();
     try {
       const cfg = await readZCodeConfig();
       const rule = resolveProviderRule(cfg, baseUrl, apiKey, getCurrentProviderName());
       if (rule) {
-        for (const id of getExistingModelIds(rule)) existing.add(id);
+        for (const id of getExistingModelIds(rule)) configIds.add(id);
       }
     } catch (e) {
-      console.warn("[ZCode-Model-Puller] 读取配置辅助识别出错:", e);
+      console.warn("[ZCode-Model-Puller] 读取配置模型列表失败:", e);
     }
+    console.log("[ZCode-Model-Puller] 配置中已有模型:", Array.from(configIds));
+    return configIds;
+  }
 
-    console.log("[ZCode-Model-Puller] 外部已展示模型列表:", Array.from(existing));
-    return existing;
+  // 模型 ID 来自外部接口，插入 innerHTML 前必须转义
+  function escapeHtml(value) {
+    return String(value).replace(
+      /[&<>"']/g,
+      (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])
+    );
+  }
+
+  // 用接口返回的元数据生成模型规则配置；传入模板时保留模板中元数据未覆盖的字段。
+  function buildModelConfig(meta, template) {
+    const cfg = template ? JSON.parse(JSON.stringify(template)) : {};
+    if (typeof cfg.enabled !== "boolean") cfg.enabled = true;
+    const m = meta || {};
+    const props = cfg.properties || {};
+    const inputs = Array.isArray(m.input)
+      ? m.input.filter((v) => typeof v === "string" && v.trim())
+      : [];
+
+    const contextWindow = Number(m.contextWindow);
+    if (Number.isFinite(contextWindow) && contextWindow > 0) {
+      props.contextWindow = Math.trunc(contextWindow);
+    }
+    if (inputs.length > 0) {
+      props.inputFormat = {
+        supportsText: inputs.includes("text"),
+        supportsImage: inputs.includes("image"),
+        supportsVideo: inputs.includes("video"),
+        supportsAudio: inputs.includes("audio"),
+        supportsPdf: inputs.includes("pdf"),
+      };
+    }
+    if (typeof m.toolCall === "boolean") props.supportsToolCall = m.toolCall;
+    if (typeof m.jsonSchema === "boolean") props.supportsJsonSchemaOutput = m.jsonSchema;
+    if (cfg.properties || Object.keys(props).length > 0) cfg.properties = props;
+
+    const opts = cfg.optionSpecs || {};
+    if (Array.isArray(m.reasoningLevels)) {
+      const levels = [...new Set(m.reasoningLevels.filter((v) => typeof v === "string" && v.trim()))];
+      if (levels.length > 0) {
+        opts.reasoningLevel = { values: levels };
+      } else {
+        delete opts.reasoningLevel;
+      }
+    }
+    const maxOutputTokens = Number(m.maxOutputTokens);
+    if (Number.isFinite(maxOutputTokens) && maxOutputTokens > 0) {
+      opts.maxOutputTokens = { max: Math.trunc(maxOutputTokens) };
+    }
+    if (cfg.optionSpecs || Object.keys(opts).length > 0) cfg.optionSpecs = opts;
+    return cfg;
+  }
+
+  // 接口是否真的给了可用元数据（避免给没有元数据的供应商写空配置）
+  function hasMeta(meta) {
+    if (!meta) return false;
+    const ctx = Number(meta.contextWindow);
+    const out = Number(meta.maxOutputTokens);
+    return (
+      (Number.isFinite(ctx) && ctx > 0) ||
+      (Number.isFinite(out) && out > 0) ||
+      (Array.isArray(meta.input) && meta.input.some((v) => typeof v === "string" && v.trim())) ||
+      (Array.isArray(meta.reasoningLevels) &&
+        meta.reasoningLevels.some((v) => typeof v === "string" && v.trim())) ||
+      typeof meta.toolCall === "boolean" ||
+      typeof meta.jsonSchema === "boolean"
+    );
   }
 
   /**
@@ -612,6 +696,7 @@
     if (!refreshClicked) {
       const buttons = Array.from(document.querySelectorAll("button"));
       for (const b of buttons) {
+        if (b.id === "zcode-auto-pull-models-btn") continue;
         const aria = (b.getAttribute("aria-label") || "").toLowerCase();
         const title = (b.getAttribute("title") || "").toLowerCase();
         const rect = b.getBoundingClientRect();
@@ -645,21 +730,52 @@
   }
 
   // 模型选择弹窗
-  async function openModelSelectModal(models, baseUrl, apiKey) {
-    const existingModels = await getExistingModels(baseUrl, apiKey);
+  // mode: "add" 添加新模型 | "refresh" 刷新已有模型参数
+  async function openModelSelectModal(models, baseUrl, apiKey, meta, mode = "add", initialSearch = "", initialScroll = 0) {
+    models = [
+      ...new Set(models.map((id) => (typeof id === "string" ? id.trim() : "")).filter(Boolean)),
+    ];
+    const configuredIds = await getConfiguredModelIds(baseUrl, apiKey);
+    const metaMap = meta || {};
 
     const stateMap = new Map();
     let newCount = 0;
+    let refreshableCount = 0;
     for (const id of models) {
-      const exists = existingModels.has(id);
-      const selected = !exists; // 仅新模型默认勾选
-      stateMap.set(id, { exists, selected });
-      if (!exists) newCount++;
+      const inConfig = configuredIds.has(id);
+      const refreshable = inConfig && hasMeta(metaMap[id]);
+      stateMap.set(id, { id, inConfig, refreshable });
+      if (!inConfig) newCount++;
+      if (refreshable) refreshableCount++;
     }
+
+    // 默认全不选；切换模式时重建弹窗，选择自然清空
+    const selected = new Set();
+    let saving = false;
+    const isSelectable = (info) => (mode === "add" ? !info.inConfig : info.refreshable);
+
+    const badgeFor = (info) => {
+      if (mode === "add") {
+        if (info.inConfig) return { cls: "zcode-pull-badge-exists", text: "已添加" };
+        return hasMeta(metaMap[info.id])
+          ? { cls: "zcode-pull-badge-new", text: "新模型" }
+          : { cls: "zcode-pull-badge-warn", text: "新模型 · 无参数" };
+      }
+      if (info.refreshable) return { cls: "zcode-pull-badge-new", text: "可刷新" };
+      if (info.inConfig) return { cls: "zcode-pull-badge-exists", text: "无参数" };
+      return { cls: "zcode-pull-badge-exists", text: "新模型" };
+    };
+
+    const titleText =
+      mode === "add"
+        ? `选择要同步的模型 (共 ${models.length} 个，待添加新模型 ${newCount} 个)`
+        : `选择要刷新参数的模型 (共 ${models.length} 个，可刷新已有模型 ${refreshableCount} 个)`;
+    const toggleText =
+      mode === "add" ? `刷新已有参数 (${refreshableCount})` : `返回添加新模型 (${newCount})`;
+    const confirmText = mode === "add" ? "确认添加并保存" : "刷新模型参数";
 
     const overlay = document.createElement("div");
     overlay.className = "zcode-pull-modal-overlay";
-
     overlay.innerHTML = `
       <div class="zcode-pull-modal">
         <div class="zcode-pull-header">
@@ -667,7 +783,7 @@
             <svg class="zcode-pull-bolt-icon" viewBox="0 0 24 24" style="color: #3b82f6;">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
             </svg>
-            <span>选择要同步的模型 (共 ${models.length} 个，待添加新模型 ${newCount} 个)</span>
+            <span id="zcode-modal-title">${titleText}</span>
           </div>
           <button class="zcode-pull-close" id="zcode-modal-close-btn" title="关闭">✕</button>
         </div>
@@ -677,133 +793,158 @@
             <div class="zcode-pull-btn-group">
               <button class="zcode-pull-mini-btn" id="zcode-select-all">全选</button>
               <button class="zcode-pull-mini-btn" id="zcode-select-none">清空</button>
-              <button class="zcode-pull-mini-btn" id="zcode-select-new">仅选新模型 (${newCount})</button>
+              <button class="zcode-pull-mini-btn" id="zcode-mode-toggle" ${
+                mode === "add" && refreshableCount === 0 ? "disabled" : ""
+              }>${toggleText}</button>
             </div>
           </div>
-          <div class="zcode-pull-list" id="zcode-modal-list">
-            ${models
-              .map((id) => {
-                const info = stateMap.get(id);
-                return `
-              <div class="zcode-pull-item" data-id="${id}">
-                <input type="checkbox" ${info.selected ? "checked" : ""} data-id="${id}" />
-                <span class="zcode-pull-item-name">${id}</span>
-                ${
-                  info.exists
-                    ? `<span class="zcode-pull-badge zcode-pull-badge-exists">已添加</span>`
-                    : `<span class="zcode-pull-badge zcode-pull-badge-new">新模型</span>`
-                }
-              </div>
-            `;
-              })
-              .join("")}
-          </div>
+          <div class="zcode-pull-list" id="zcode-modal-list"></div>
+          <div class="zcode-pull-hint" id="zcode-pull-hint"></div>
         </div>
         <div class="zcode-pull-footer">
-          <div class="zcode-pull-count-info" id="zcode-pull-count-info">
-            已选中 <strong style="color: #2563eb;" id="zcode-selected-num">${newCount}</strong> / ${models.length} 个模型
-          </div>
+          <div class="zcode-pull-count-info" id="zcode-pull-count-info"></div>
           <div class="zcode-pull-footer-btns">
             <button class="zcode-pull-btn-cancel" id="zcode-modal-cancel">取消</button>
-            <button class="zcode-pull-btn-submit" id="zcode-modal-confirm" ${
-              newCount === 0 ? "disabled" : ""
-            }>
-              <span>确认添加并保存 (<span id="zcode-btn-selected-num">${newCount}</span>)</span>
+            <button class="zcode-pull-btn-submit" id="zcode-modal-confirm" disabled>
+              <span>${confirmText} (<span id="zcode-btn-selected-num">0</span>)</span>
             </button>
           </div>
         </div>
       </div>
     `;
 
-    function updateCountsOnly() {
-      let selCount = 0;
-      for (const [_, info] of stateMap) {
-        if (info.selected) selCount++;
-      }
-      const numSpan = overlay.querySelector("#zcode-selected-num");
-      const btnNumSpan = overlay.querySelector("#zcode-btn-selected-num");
-      const confirmBtn = overlay.querySelector("#zcode-modal-confirm");
+    const listContainer = overlay.querySelector("#zcode-modal-list");
+    const searchInput = overlay.querySelector("#zcode-modal-search");
+    const confirmBtn = overlay.querySelector("#zcode-modal-confirm");
 
-      if (numSpan) numSpan.textContent = selCount;
-      if (btnNumSpan) btnNumSpan.textContent = selCount;
-      if (confirmBtn) confirmBtn.disabled = selCount === 0;
+    function applySearch() {
+      const kw = searchInput.value.toLowerCase().trim();
+      listContainer.querySelectorAll(".zcode-pull-item").forEach((it) => {
+        const id = it.getAttribute("data-id").toLowerCase();
+        it.style.display = id.includes(kw) ? "flex" : "none";
+      });
     }
 
-    const listContainer = overlay.querySelector("#zcode-modal-list");
+    function updateChrome() {
+      const count = selected.size;
+      const info = overlay.querySelector("#zcode-pull-count-info");
+      const num = overlay.querySelector("#zcode-btn-selected-num");
+      if (info) {
+        info.innerHTML =
+          mode === "add"
+            ? `已选中 <strong style="color: #2563eb;">${count}</strong> / 可添加 ${newCount} 个模型`
+            : `已选中 <strong style="color: #2563eb;">${count}</strong> / 可刷新 ${refreshableCount} 个模型`;
+      }
+      if (num) num.textContent = count;
+      if (confirmBtn) confirmBtn.disabled = count === 0;
+
+      const hint = overlay.querySelector("#zcode-pull-hint");
+      if (hint) {
+        const noMeta = [...selected].filter((id) => !hasMeta(metaMap[id])).length;
+        if (mode === "add" && noMeta > 0) {
+          hint.style.display = "block";
+          hint.textContent = `⚠️ 其中 ${noMeta} 个模型接口未返回参数，将只写入模型清单并使用 ZCode 默认值`;
+        } else {
+          hint.style.display = "none";
+          hint.textContent = "";
+        }
+      }
+
+      listContainer.querySelectorAll(".zcode-pull-item").forEach((it) => {
+        const id = it.getAttribute("data-id");
+        const itemInfo = stateMap.get(id);
+        const cb = it.querySelector("input[type='checkbox']");
+        if (!itemInfo || !cb) return;
+        const locked = !isSelectable(itemInfo);
+        it.classList.toggle("zcode-pull-item-disabled", locked);
+        cb.disabled = locked;
+        cb.checked = selected.has(id);
+      });
+    }
+
+    function renderList() {
+      const top = listContainer.scrollTop;
+      listContainer.innerHTML = models
+        .map((id) => {
+          const info = stateMap.get(id);
+          const badge = badgeFor(info);
+          const locked = !isSelectable(info);
+          const safeId = escapeHtml(id);
+          return `
+              <div class="zcode-pull-item${locked ? " zcode-pull-item-disabled" : ""}" data-id="${safeId}">
+                <input type="checkbox" ${locked ? "disabled" : ""} data-id="${safeId}" />
+                <span class="zcode-pull-item-name">${safeId}</span>
+                <span class="zcode-pull-badge ${badge.cls}">${badge.text}</span>
+              </div>
+            `;
+        })
+        .join("");
+      applySearch();
+      listContainer.scrollTop = top;
+      updateChrome();
+    }
+
     listContainer.addEventListener("click", (e) => {
+      if (saving) return;
       const itemEl = e.target.closest(".zcode-pull-item");
       if (!itemEl) return;
       const id = itemEl.getAttribute("data-id");
       const info = stateMap.get(id);
-      if (info) {
-        info.selected = !info.selected;
-        const checkbox = itemEl.querySelector("input[type='checkbox']");
-        if (checkbox) checkbox.checked = info.selected;
-        updateCountsOnly();
-      }
+      if (!info || !isSelectable(info)) return;
+      if (selected.has(id)) selected.delete(id);
+      else selected.add(id);
+      updateChrome();
     });
 
-    const searchInput = overlay.querySelector("#zcode-modal-search");
-    searchInput.oninput = (e) => {
-      const kw = e.target.value.toLowerCase().trim();
-      const items = listContainer.querySelectorAll(".zcode-pull-item");
-      items.forEach((it) => {
-        const id = it.getAttribute("data-id").toLowerCase();
-        it.style.display = id.includes(kw) ? "flex" : "none";
-      });
-    };
+    searchInput.oninput = applySearch;
 
     overlay.querySelector("#zcode-select-all").onclick = () => {
+      if (saving) return;
       for (const [id, info] of stateMap) {
-        info.selected = true;
+        if (isSelectable(info)) selected.add(id);
       }
-      listContainer.querySelectorAll("input[type='checkbox']").forEach((cb) => (cb.checked = true));
-      updateCountsOnly();
+      updateChrome();
     };
 
     overlay.querySelector("#zcode-select-none").onclick = () => {
-      for (const [id, info] of stateMap) {
-        info.selected = false;
-      }
-      listContainer.querySelectorAll("input[type='checkbox']").forEach((cb) => (cb.checked = false));
-      updateCountsOnly();
+      if (saving) return;
+      selected.clear();
+      updateChrome();
     };
 
-    overlay.querySelector("#zcode-select-new").onclick = () => {
-      for (const [id, info] of stateMap) {
-        info.selected = !info.exists;
-      }
-      listContainer.querySelectorAll(".zcode-pull-item").forEach((it) => {
-        const id = it.getAttribute("data-id");
-        const cb = it.querySelector("input[type='checkbox']");
-        const info = stateMap.get(id);
-        if (cb && info) cb.checked = info.selected;
+    overlay.querySelector("#zcode-mode-toggle").onclick = (e) => {
+      const toggleBtn = e.currentTarget;
+      toggleBtn.disabled = true;
+      const nextMode = mode === "add" ? "refresh" : "add";
+      const kw = searchInput.value;
+      const top = listContainer.scrollTop;
+      overlay.remove();
+      openModelSelectModal(models, baseUrl, apiKey, meta, nextMode, kw, top).catch((err) => {
+        console.error("[ZCode-Model-Puller] 切换模式失败:", err);
+        showToast(`❌ 切换模式失败: ${err.message}`);
       });
-      updateCountsOnly();
     };
 
     const closeModal = () => overlay.remove();
     overlay.querySelector("#zcode-modal-close-btn").onclick = closeModal;
     overlay.querySelector("#zcode-modal-cancel").onclick = closeModal;
 
-    const confirmBtn = overlay.querySelector("#zcode-modal-confirm");
     confirmBtn.onclick = async () => {
-      const toAdd = [];
-      for (const [id, info] of stateMap) {
-        if (info.selected) toAdd.push(id);
-      }
-      if (toAdd.length === 0) return;
-
+      const ids = [...selected];
+      if (ids.length === 0 || saving) return;
+      saving = true;
       confirmBtn.disabled = true;
       confirmBtn.innerHTML = `<span>⏳ 正在保存...</span>`;
+      const toggleBtn = overlay.querySelector("#zcode-mode-toggle");
+      if (toggleBtn) toggleBtn.disabled = true;
+      const selectBtns = ["#zcode-select-all", "#zcode-select-none"].map((sel) =>
+        overlay.querySelector(sel)
+      );
+      selectBtns.forEach((btn) => btn && (btn.disabled = true));
 
       try {
-        console.log("[ZCode-Model-Puller] 通过 IPC 读取供应商配置...");
         const cfg = await readZCodeConfig();
-        if (!cfg || !cfg.config) {
-          throw new Error("未能获取到 ZCode 供应商配置数据");
-        }
-
+        if (!cfg || !cfg.config) throw new Error("未能获取到 ZCode 供应商配置数据");
         const rule = resolveProviderRule(cfg, baseUrl, apiKey, getCurrentProviderName());
         if (!rule) {
           throw new Error(
@@ -813,69 +954,101 @@
           );
         }
 
-        const pcfg = rule.config || (rule.config = {});
-        const existingIds = getExistingModelIds(rule);
-        const added = toAdd.filter((id) => !existingIds.has(id));
-
-        // 1. 写入模型清单（保持既有顺序，新模型追加在末尾）
-        const personal = Array.isArray(pcfg.personalModelIds) ? pcfg.personalModelIds.slice() : [];
-        for (const id of toAdd) {
-          if (!personal.includes(id)) personal.push(id);
-        }
-        pcfg.personalModelIds = personal;
-
-        const order = Array.isArray(pcfg.modelOrder) ? pcfg.modelOrder.slice() : [];
-        for (const id of toAdd) {
-          if (!order.includes(id)) order.push(id);
-        }
-        pcfg.modelOrder = order;
-
-        // 2. 为新模型补模型规则：直接复制同供应商已有规则的 config，确保结构始终合法
         const mcr = cfg.config.modelConfigRules || (cfg.config.modelConfigRules = {});
         if (!Array.isArray(mcr.providerModelRules)) mcr.providerModelRules = [];
         if (!Array.isArray(mcr.manualProviderModelRules)) mcr.manualProviderModelRules = [];
 
-        const siblings = mcr.providerModelRules.filter((r) => r?.providerId === rule.providerId && r.config);
-        if (siblings.length > 0 && added.length > 0) {
-          const template = JSON.parse(JSON.stringify(siblings[siblings.length - 1].config));
+        if (mode === "refresh") {
+          let updated = 0;
+          let created = 0;
+          for (const id of ids) {
+            const modelMeta = metaMap[id];
+            if (!hasMeta(modelMeta)) continue;
+            const target = mcr.providerModelRules.find(
+              (r) => r?.providerId === rule.providerId && r.modelId === id
+            );
+            if (target) {
+              target.config = buildModelConfig(modelMeta, target.config || {});
+              updated++;
+            } else {
+              mcr.providerModelRules.push({
+                modelId: id,
+                providerId: rule.providerId,
+                config: buildModelConfig(modelMeta, null),
+              });
+              created++;
+            }
+          }
+          if (updated + created === 0) throw new Error("没有可刷新的模型参数");
+          if (!(await writeZCodeConfig(cfg))) throw new Error("写入配置文件失败");
+          const extra = created > 0 ? `，补建 ${created} 条规则` : "";
+          showToast(`🎉 已刷新 ${updated} 个模型的参数${extra}`);
+        } else {
+          const pcfg = rule.config || (rule.config = {});
+          const existingIds = getExistingModelIds(rule);
+          const added = ids.filter((id) => !existingIds.has(id));
+
+          // 1. 写入模型清单（去重，保持既有顺序，新模型追加在末尾）
+          const personal = Array.isArray(pcfg.personalModelIds) ? pcfg.personalModelIds.slice() : [];
+          for (const id of added) {
+            if (!personal.includes(id)) personal.push(id);
+          }
+          pcfg.personalModelIds = [...new Set(personal)];
+
+          const order = Array.isArray(pcfg.modelOrder) ? pcfg.modelOrder.slice() : [];
+          for (const id of added) {
+            if (!order.includes(id)) order.push(id);
+          }
+          pcfg.modelOrder = [...new Set(order)];
+
+          // 2. 只为接口返回了参数的模型创建规则；无参数模型只进清单，由 ZCode 使用默认值
           const declared = new Set(
-            mcr.providerModelRules.filter((r) => r?.providerId === rule.providerId).map((r) => r.modelId)
+            mcr.providerModelRules
+              .filter((r) => r?.providerId === rule.providerId)
+              .map((r) => r.modelId)
           );
           for (const id of added) {
             if (declared.has(id)) continue;
+            const modelMeta = metaMap[id];
+            if (!hasMeta(modelMeta)) continue;
             mcr.providerModelRules.push({
               modelId: id,
               providerId: rule.providerId,
-              config: JSON.parse(JSON.stringify(template)),
+              config: buildModelConfig(modelMeta),
             });
           }
+
+          if (!(await writeZCodeConfig(cfg))) throw new Error("写入配置文件失败");
+          const noMetaCount = added.filter((id) => !hasMeta(metaMap[id])).length;
+          showToast(
+            added.length > 0
+              ? `🎉 成功添加 ${added.length} 个模型${
+                  noMetaCount > 0 ? `（其中 ${noMetaCount} 个无参数，使用 ZCode 默认值）` : ""
+                }！已自动刷新列表`
+              : "ℹ️ 勾选的模型都已存在，无需重复添加"
+          );
         }
 
-        console.log(
-          `[ZCode-Model-Puller] 成功写入 ${added.length} 个新模型到:`,
-          rule.providerName || rule.providerId
-        );
-        const ok = await writeZCodeConfig(cfg);
-        if (!ok) {
-          throw new Error("写入配置文件失败");
-        }
-
-        showToast(`🎉 成功添加 ${toAdd.length} 个模型！已自动刷新列表`);
         closeModal();
-
-        // 自动触发官方原生刷新，新模型卡片即刻展现在列表中！
-        setTimeout(() => {
-          triggerZCodeUIRefresh();
-        }, 120);
+        setTimeout(() => triggerZCodeUIRefresh(), 120);
       } catch (err) {
         console.error("[ZCode-Model-Puller] 保存失败:", err);
         showToast(`❌ 保存出错: ${err.message}`);
+        saving = false;
         confirmBtn.disabled = false;
-        confirmBtn.innerHTML = `<span>确认添加并保存 (${toAdd.length})</span>`;
+        confirmBtn.innerHTML = `<span>${confirmText} (${ids.length})</span>`;
+        if (toggleBtn) toggleBtn.disabled = mode === "add" && refreshableCount === 0;
+        selectBtns.forEach((btn) => btn && (btn.disabled = false));
       }
     };
 
     document.body.appendChild(overlay);
+    if (initialSearch) {
+      searchInput.value = initialSearch;
+      applySearch();
+    }
+    renderList();
+    if (initialScroll) listContainer.scrollTop = initialScroll;
   }
 
   // 尺寸与圆角向官方「添加模型」按钮对齐，各版本都能自动贴合
@@ -887,7 +1060,7 @@
       pullBtn.style.borderRadius = cs.borderRadius;
       pullBtn.style.fontSize = cs.fontSize;
       pullBtn.style.fontWeight = cs.fontWeight;
-    } catch (e) {
+    } catch {
       /* 忽略：样式同步失败时退回 CSS 默认值 */
     }
   }
@@ -970,7 +1143,6 @@
               cleanUrl.endsWith("/v1") ? `${cleanUrl}/models` : `${cleanUrl}/v1/models`,
               `${cleanUrl}/models`,
             ];
-            if (cleanUrl.endsWith("/api")) candidates.unshift(`${cleanUrl}/v1/models`);
             const stripped = cleanUrl.replace(/\/(?:anthropic|chat\/completions|messages)$/, "");
             if (stripped !== cleanUrl) {
               if (stripped.endsWith("/v1")) {
@@ -993,13 +1165,13 @@
                 const res = await fetch(u, { headers });
                 if (res.ok) {
                   const data = await res.json();
-                  const list = (data.data || data.models || data).map((m) =>
-                    typeof m === "string" ? m : m.id || m.name
-                  );
-                  result = { success: true, models: list.filter(Boolean) };
+                  const list = (data.data || data.models || data)
+                    .map((m) => (typeof m === "string" ? m : m.id || m.name))
+                    .filter((id) => typeof id === "string" && id.trim());
+                  result = { success: true, models: [...new Set(list)] };
                   break;
                 }
-              } catch (e) {}
+              } catch {}
             }
           } catch (fetchErr) {
             result = { success: false, error: fetchErr.message };
@@ -1007,7 +1179,7 @@
         }
 
         if (result?.success && result.models?.length > 0) {
-          await openModelSelectModal(result.models, baseUrl, apiKey);
+          await openModelSelectModal(result.models, baseUrl, apiKey, result.meta);
         } else {
           showToast(`❌ 拉取失败: ${result?.error || "未获取到模型，请检查地址和 Key"}`);
         }

@@ -209,6 +209,11 @@ def backup_asar():
             return True
 
         if injected:
+            if asar_has_marker(ASAR_BAK_FILE):
+                print("❌ 原版备份无效（备份本身已被注入），请重装或修复 ZCode。")
+                return False
+            if not UNPACKED_BAK_DIR.exists():
+                print("  ⚠️ 缺少 app.asar.unpacked 备份，还原时只会恢复 app.asar")
             print(f"  ℹ️ 使用已有备份: {ASAR_BAK_FILE}")
             return True
 
@@ -218,6 +223,8 @@ def backup_asar():
             shutil.copy2(ASAR_FILE, ASAR_BAK_FILE)
             backup_unpacked()
         else:
+            if UNPACKED_DIR.is_dir() and not UNPACKED_BAK_DIR.exists():
+                backup_unpacked()
             print(f"  ℹ️ 使用已有备份: {ASAR_BAK_FILE}")
         return True
     except OSError as exc:
@@ -250,8 +257,15 @@ def restore_asar():
     if not ASAR_BAK_FILE.exists():
         print(f"❌ 找不到原版备份: {ASAR_BAK_FILE}")
         return False
+    if not ASAR_FILE.is_file():
+        print(f"❌ 找不到当前 app.asar: {ASAR_FILE}")
+        return False
     if zcode_running():
         print("❌ ZCode 正在运行，请完全退出后再还原")
+        return False
+    if not asar_has_marker(ASAR_FILE) and ASAR_FILE.stat().st_size != ASAR_BAK_FILE.stat().st_size:
+        print("❌ 当前 app.asar 与备份不一致（可能 ZCode 已升级）。")
+        print("   请先重装或修复 ZCode，避免还原成旧版本。")
         return False
 
     print("🔄 正在还原 ZCode 核心包至原版...")
@@ -261,6 +275,8 @@ def restore_asar():
             if UNPACKED_DIR.exists():
                 shutil.rmtree(UNPACKED_DIR)
             shutil.copytree(UNPACKED_BAK_DIR, UNPACKED_DIR)
+        else:
+            print("  ℹ️ 未找到 app.asar.unpacked 备份，仅还原了 app.asar")
     except OSError as exc:
         print(f"❌ 还原失败: {exc}")
         return False
@@ -315,9 +331,18 @@ let mod=cur.startsWith("https:")?ht:h;
 let req=mod.request(cur,{method:"GET",headers:{"User-Agent":"ZCode","Accept":"application/json",...key?{Authorization:"Bearer "+key,"x-api-key":key}:{}},timeout:8000},r=>{
 let b="";r.on("data",c=>b+=c);r.on("end",()=>{
 if(r.statusCode>=200&&r.statusCode<300){
-try{let j=JSON.parse(b),l=Array.isArray(j)?j:Array.isArray(j.data)?j.data:Array.isArray(j.models)?j.models:[],ids=[];
-for(let it of l){let id=typeof it=="string"?it.trim():(it.id||it.name||"").trim();if(id&&!ids.includes(id))ids.push(id)}
-return resolve(ids.length>0?{success:!0,models:ids}:{fail:"HTTP "+r.statusCode+" 但未解析到模型"})}
+try{let j=JSON.parse(b),l=Array.isArray(j)?j:Array.isArray(j.data)?j.data:Array.isArray(j.models)?j.models:[],ids=[],meta=Object.create(null);
+for(let it of l){
+let id=typeof it=="string"?it.trim():((it&&(it.id||it.name))||"").trim();
+if(!id||ids.includes(id))continue;
+ids.push(id);
+if(it&&typeof it=="object"){
+let inp=it.modalities&&Array.isArray(it.modalities.input)?it.modalities.input:(it.architecture&&Array.isArray(it.architecture.input_modalities)?it.architecture.input_modalities:[]);
+let par=Array.isArray(it.supported_parameters)?it.supported_parameters:[];
+let lv=Array.isArray(it.reasoning_levels)?it.reasoning_levels:(Array.isArray(it.supported_reasoning_levels)?it.supported_reasoning_levels.map(x=>x&&x.effort).filter(Boolean):null);
+meta[id]={contextWindow:Number(it.context_window||it.context_length||it.max_input_tokens||((it.meta&&it.meta.n_ctx)||0))||0,maxOutputTokens:Number(it.max_output_tokens)||0,reasoningLevels:Array.isArray(lv)?lv.filter(x=>typeof x=="string"):null,input:inp.filter(x=>typeof x=="string"),toolCall:typeof it.tool_call=="boolean"?it.tool_call:(par.indexOf("tools")>=0?true:null),jsonSchema:typeof it.supports_json_schema=="boolean"?it.supports_json_schema:(par.indexOf("response_format")>=0||par.indexOf("json_schema")>=0||par.indexOf("structured_outputs")>=0?true:null)}
+}}
+return resolve(ids.length>0?{success:!0,models:ids,meta:meta}:{fail:"HTTP "+r.statusCode+" 但未解析到模型"})}
 catch(err){return resolve({fail:"HTTP "+r.statusCode+" 响应不是 JSON"})}}
 let msg="";
 try{let j=JSON.parse(b);msg=(j&&((j.error&&(j.error.message||j.error))||j.message))||""}catch(err){msg=b.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim()}
@@ -490,6 +515,9 @@ def install_injection():
     print("📦 正在重新打包 app.asar...")
     if TEMP_ASAR.exists():
         TEMP_ASAR.unlink()
+    temp_unpacked = Path(str(TEMP_ASAR) + ".unpacked")
+    if temp_unpacked.exists():
+        shutil.rmtree(temp_unpacked)
     if run([npx, "--yes", "@electron/asar", "pack", str(WORK_DIR), str(TEMP_ASAR),
             "--unpack", UNPACK_GLOB]).returncode != 0:
         return False
@@ -502,6 +530,10 @@ def install_injection():
         ok = False
     if not ok:
         print("❌ 打包结果校验失败，已放弃替换（原 app.asar 未被修改）")
+        return False
+
+    if zcode_running():
+        print("❌ 注入过程中 ZCode 被启动了，请完全退出后重试（原 app.asar 未被修改）")
         return False
 
     # 5. 落盘：先 asar，再 unpacked 目录
