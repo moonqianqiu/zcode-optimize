@@ -1,26 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ZCode 自定义供应商模型自动拉取与同步工具
-- 支持一键拉取指定/所有自定义供应商的模型列表并同步到 ZCode 配置中
-- 支持一键注入到 ZCode 软件界面中，在设置页面新增「⚡️ 自动拉取模型」按钮
-- 支持一键还原 ZCode 软件至原版
+ZCode 自定义供应商模型同步（Windows）
+
+- 读取 ~/.zcode/v2/provider_config.json
+- 拉取供应商的模型列表并追加到配置中
+- 写回前自动备份
 """
 
-import os
-import sys
 import json
+import os
 import re
-import time
 import shutil
-import urllib.request
+import time
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 ZCODE_CONFIG_PATH = Path.home() / ".zcode" / "v2" / "provider_config.json"
-ZCODE_APP_PATH = Path("/Applications/ZCode.app")
-ASAR_PATH = ZCODE_APP_PATH / "Contents" / "Resources" / "app.asar"
-ASAR_BAK_PATH = ZCODE_APP_PATH / "Contents" / "Resources" / "app.asar.original.bak"
 
 
 def load_config():
@@ -37,13 +34,11 @@ def load_config():
 
 def save_config(config_data):
     try:
-        # 备份一份
         bak_file = ZCODE_CONFIG_PATH.with_name(f"provider_config.json.bak.{int(time.time())}")
         shutil.copy2(ZCODE_CONFIG_PATH, bak_file)
         tmp_file = ZCODE_CONFIG_PATH.with_name(ZCODE_CONFIG_PATH.name + ".puller.tmp")
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(config_data, f, ensure_ascii=False, indent=2)
-        os.chmod(tmp_file, 0o600)
         os.replace(tmp_file, ZCODE_CONFIG_PATH)
         return True
     except Exception as e:
@@ -51,102 +46,91 @@ def save_config(config_data):
         return False
 
 
-def fetch_models_from_api(base_url: str, api_key: str = "", timeout: int = 10):
-    """
-    根据 Base URL 和 API Key 自动请求供应商的 /models 接口
-    自动适配 OpenAI 兼容、Anthropic、OneAPI、NewAPI、Ollama 等
-    """
-    base_url = (base_url or "").strip().rstrip("/")
-    if not base_url:
+def candidate_model_urls(base_url):
+    """推导 /models 候选地址：兼容 OpenAI、Anthropic、OneAPI、Ollama 等常见写法。"""
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        return []
+
+    urls = []
+
+    def add(url):
+        if url.endswith("/v1"):
+            urls.extend([f"{url}/models", f"{url[:-3]}/models"])
+        else:
+            urls.extend([f"{url}/v1/models", f"{url}/models"])
+
+    add(base)
+    stripped = re.sub(r"/(?:anthropic|chat/completions|messages)$", "", base)
+    if stripped != base:
+        add(stripped)
+
+    seen, result = set(), []
+    for url in urls:
+        if url not in seen:
+            seen.add(url)
+            result.append(url)
+    return result
+
+
+def fetch_models_from_api(base_url, api_key="", timeout=10):
+    """请求供应商的模型列表，返回 (成功?, 消息, 模型 ID 列表)。"""
+    candidates = candidate_model_urls(base_url)
+    if not candidates:
         return False, "Base URL 为空", []
 
-    candidates = []
-    if base_url.endswith("/v1"):
-        candidates.append(f"{base_url}/models")
-        candidates.append(f"{base_url[:-3]}/models")
-    else:
-        candidates.append(f"{base_url}/v1/models")
-        candidates.append(f"{base_url}/models")
-
-    if "/api" in base_url and not base_url.endswith("/models"):
-        candidates.append(f"{base_url}/v1/models")
-
-    # 智能剥离多余路径（如用户误输入 /anthropic, /chat/completions, /messages 等）
-    stripped = re.sub(r'/(?:anthropic|chat/completions|messages)$', '', base_url)
-    if stripped != base_url:
-        if stripped.endswith("/v1"):
-            candidates.append(f"{stripped}/models")
-            candidates.append(f"{stripped[:-3]}/models")
-        else:
-            candidates.append(f"{stripped}/v1/models")
-            candidates.append(f"{stripped}/models")
-
-    # 去重且保持探测顺序
-    seen = set()
-    deduped = []
-    for c in candidates:
-        if c not in seen:
-            seen.add(c)
-            deduped.append(c)
-    candidates = deduped
-
-    headers = {
-        "User-Agent": "ZCode/3.12.2",
-        "Accept": "application/json",
-    }
-    if api_key:
-        api_key = api_key.strip()
-        headers["Authorization"] = f"Bearer {api_key}"
-        headers["x-api-key"] = api_key
+    headers = {"User-Agent": "ZCode/3.12.2", "Accept": "application/json"}
+    key = (api_key or "").strip()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+        headers["x-api-key"] = key
 
     last_error = ""
     for url in candidates:
         try:
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                if 200 <= resp.status < 300:
-                    raw_data = resp.read().decode("utf-8")
-                    data = json.loads(raw_data)
-                    
-                    models_raw = []
-                    if isinstance(data, list):
-                        models_raw = data
-                    elif isinstance(data, dict):
-                        if "data" in data and isinstance(data["data"], list):
-                            models_raw = data["data"]
-                        elif "models" in data and isinstance(data["models"], list):
-                            models_raw = data["models"]
+                if not 200 <= resp.status < 300:
+                    continue
+                data = json.loads(resp.read().decode("utf-8"))
 
-                    model_ids = []
-                    for item in models_raw:
-                        mid = ""
-                        if isinstance(item, str):
-                            mid = item.strip()
-                        elif isinstance(item, dict):
-                            mid = (item.get("id") or item.get("name") or "").strip()
-                        if mid and mid not in model_ids:
-                            model_ids.append(mid)
+            models_raw = []
+            if isinstance(data, list):
+                models_raw = data
+            elif isinstance(data, dict):
+                if isinstance(data.get("data"), list):
+                    models_raw = data["data"]
+                elif isinstance(data.get("models"), list):
+                    models_raw = data["models"]
 
-                    if model_ids:
-                        model_ids.sort()
-                        return True, f"成功从 {url} 获取", model_ids
+            model_ids = []
+            for item in models_raw:
+                if isinstance(item, str):
+                    mid = item.strip()
+                elif isinstance(item, dict):
+                    mid = (item.get("id") or item.get("name") or "").strip()
+                else:
+                    mid = ""
+                if mid and mid not in model_ids:
+                    model_ids.append(mid)
+
+            if model_ids:
+                model_ids.sort()
+                return True, f"成功从 {url} 获取", model_ids
         except urllib.error.HTTPError as e:
             last_error = f"HTTP {e.code}: {e.reason}"
         except Exception as e:
             last_error = str(e)
 
     err_msg = f"拉取失败: {last_error or '未能解析到有效模型列表'}"
-    if "deepseek.com" in base_url and "/anthropic" in base_url:
-        err_msg += "\n💡 提示：DeepSeek 官方 API 为 OpenAI 兼容格式，Base URL 建议填写 https://api.deepseek.com（请勿加 /anthropic 后缀），且在 ZCode 中 API 格式需选择 Chat Completions。"
-
+    if "deepseek.com" in (base_url or "") and "/anthropic" in (base_url or ""):
+        err_msg += ("\n💡 提示：DeepSeek 官方 API 为 OpenAI 兼容格式，Base URL 建议填写 "
+                    "https://api.deepseek.com（请勿加 /anthropic 后缀），并选择 Chat Completions。")
     return False, err_msg, []
 
 
 def list_providers(config_data):
-    """
-    列出 provider_config.json 中的自定义（API Key 类型）供应商规则。
-    ZCode 3.12+ 起内置供应商单独存放，此处仅返回用户自建的供应商。
-    """
+    """列出配置中的自定义（api-key）供应商。"""
     rules = (config_data.get("config", {})
              .get("providerConfigRules", {})
              .get("providerRules", []))
@@ -174,11 +158,7 @@ def provider_model_ids(pcfg):
 
 
 def add_models_to_rule(config_data, rule, new_models):
-    """
-    把新模型写入供应商规则。
-    只做最小改动：追加 personalModelIds / modelOrder；
-    模型规则条目直接复制同供应商已有条目的 config，保证 strict 校验一定通过。
-    """
+    """把新模型追加到供应商规则；模型规则条目复制同供应商已有条目，保证结构一致。"""
     pcfg = rule.setdefault("config", {})
     personal = list(pcfg.get("personalModelIds") or [])
     order = list(pcfg.get("modelOrder") or [])
@@ -213,7 +193,7 @@ def add_models_to_rule(config_data, rule, new_models):
 
 def sync_cli():
     print("=" * 60)
-    print("🤖 ZCode 自定义模型供应商 - 模型自动同步工具")
+    print("🤖 ZCode 自定义模型供应商 - 模型自动同步")
     print("=" * 60)
 
     cfg = load_config()
@@ -222,7 +202,7 @@ def sync_cli():
 
     custom_providers = list_providers(cfg)
     if not custom_providers:
-        print("💡 暂未在 ZCode 中找到任何自定义供应商，请先在 ZCode 软件中添加供应商。")
+        print("💡 暂未找到自定义供应商，请先在 ZCode 中添加供应商。")
         return
 
     print(f"\n已找到 {len(custom_providers)} 个自定义供应商：")
@@ -230,17 +210,15 @@ def sync_cli():
         pcfg = rule.get("config") or {}
         name = rule.get("providerName") or "未命名"
         base_url = (pcfg.get("api") or {}).get("baseUrl", "-")
-        existing_models = provider_model_ids(pcfg)
         print(f"  [{idx}] {name}")
         print(f"      Base URL: {base_url}")
-        print(f"      已有模型数: {len(existing_models)}")
+        print(f"      已有模型数: {len(provider_model_ids(pcfg))}")
 
-    print("\n请选择要同步的供应商编号 (输入 a 同步全部, 输入 q 退出): ", end="")
+    print("\n请选择供应商编号 (a 同步全部, q 退出): ", end="")
     choice = input().strip()
     if choice.lower() == "q":
         return
 
-    selected_targets = []
     if choice.lower() == "a":
         selected_targets = custom_providers
     elif choice.isdigit() and 1 <= int(choice) <= len(custom_providers):
@@ -256,34 +234,28 @@ def sync_cli():
         base_url = (pcfg.get("api") or {}).get("baseUrl", "")
         api_key = (pcfg.get("access") or {}).get("apiKey", "")
 
-        print(f"\n🔄 正在拉取供应商「{name}」的模型列表...")
+        print(f"\n🔄 正在拉取「{name}」的模型列表...")
         success, msg, fetched_models = fetch_models_from_api(base_url, api_key)
         if not success:
             print(f"  ❌ {msg}")
             continue
 
-        print(f"  ✅ {msg}，共获取到 {len(fetched_models)} 个模型：")
         existing_models = provider_model_ids(pcfg)
         new_models = [m for m in fetched_models if m not in existing_models]
-        already_models = [m for m in fetched_models if m in existing_models]
-
-        print(f"     - 已存在: {len(already_models)} 个")
-        print(f"     - 发现新模型: {len(new_models)} 个")
+        print(f"  ✅ {msg}，共 {len(fetched_models)} 个模型")
+        print(f"     - 已存在: {len(fetched_models) - len(new_models)} 个")
+        print(f"     - 新增: {len(new_models)} 个")
 
         if new_models:
-            print("\n  即将添加的新模型：")
             for m in new_models:
                 print(f"    + {m}")
-
             add_models_to_rule(cfg, rule, new_models)
             total_added += len(new_models)
-        else:
-            print("  👍 所有获取到的模型均已存在，无需添加。")
 
     if total_added > 0:
         if save_config(cfg):
-            print(f"\n🎉 同步成功！共新增 {total_added} 个模型并写入 ZCode 配置。")
-            print("💡 ZCode 运行中会自动轮询到变更（约 1 秒内刷新模型列表），无需重启。")
+            print(f"\n🎉 同步成功！新增 {total_added} 个模型并写入配置。")
+            print("💡 ZCode 运行中会自动刷新模型列表，无需重启。")
     else:
         print("\n✨ 配置未发生变动。")
 

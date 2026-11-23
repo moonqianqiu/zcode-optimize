@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ZCode 界面注入与还原管理工具
-- 在 main 进程注入原生安全的 provider_config 读写与网络代理 IPC
-- 在 preload 进程挂载 window.zcode 官方 API 扩展
-- 在 renderer 进程注入一键「自动拉取模型」按钮与选择弹窗
-- 保留官方原始完整备份，随时可一键还原
+ZCode 界面注入与还原（Windows）
 
-适配 ZCode 3.12+：自定义供应商配置由 config.json 迁移至 provider_config.json，
-压缩产物中的变量名会随版本变化，因此所有注入锚点均动态推导，不再写死。
+- 在 main 进程注入 provider_config 读写与模型拉取 IPC
+- 在 preload 进程扩展 window.zcode API
+- 在 renderer 进程注入「⚡️ 自动拉取模型」按钮
+- 注入前完整备份 app.asar / app.asar.unpacked，随时可一键还原
+
+用法：
+  python inject_tool.py             # 注入
+  python inject_tool.py --restore   # 还原
 """
 
-import fcntl
 import json
 import os
 import re
@@ -19,61 +20,122 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-ZCODE_APP = Path("/Applications/ZCode.app")
-RESOURCES_DIR = ZCODE_APP / "Contents" / "Resources"
-ASAR_FILE = RESOURCES_DIR / "app.asar"
-ASAR_BAK_FILE = RESOURCES_DIR / "app.asar.original.bak"
-UNPACKED_DIR = RESOURCES_DIR / "app.asar.unpacked"
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-PULLER_JS_FILE = SCRIPT_DIR / "zcode-model-puller.js"
-
-WORK_DIR = Path("/tmp/zcode_inject_build")
-TEMP_ASAR = Path("/tmp/zcode_repacked.asar")
-INJECT_LOCK = Path.home() / ".zcode-model-puller" / "inject.lock"
-
-# 需要保持解包（unpacked）的原生模块：单个 glob 必须同时覆盖 .node、.dylib、.so、.dll 与 spawn-helper，
-# 因为 asar CLI 重复传 --unpack 只会保留最后一个。
-UNPACK_GLOBS = ["**/{*.node,*.dylib*,*.so*,*.dll*,spawn-helper}"]
-
+IS_WINDOWS = os.name == "nt"
+INJECTION_MARKER = "zcode-model-puller.js"
 IPC_READ = "zcode:puller:read-provider-config"
 IPC_WRITE = "zcode:puller:write-provider-config"
 IPC_FETCH = "zcode:puller:fetch-models-from-url"
-
 PROVIDER_CONFIG_RELATIVE = [".zcode", "v2", "provider_config.json"]
-INJECTION_MARKER = "zcode-model-puller.js"
+
+# Windows 版 app.asar 里必须保持解包的文件：.node 原生模块、.dll、.exe（node-pty 等）。
+# asar CLI 重复传 --unpack 只会保留最后一个，所以必须合并成一个 glob。
+UNPACK_GLOB = "**/{*.node,*.dll,*.exe}"
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+PULLER_JS_FILE = SCRIPT_DIR / "zcode-model-puller.js"
+TMP_DIR = Path(tempfile.gettempdir()) / "zcode_model_puller"
+WORK_DIR = TMP_DIR / "extract"
+TEMP_ASAR = TMP_DIR / "app.repacked.asar"
 
 
-def run(cmd, **kwargs):
-    res = subprocess.run(cmd, capture_output=True, text=True, **kwargs)
+def find_app_dir(environ=None):
+    """定位包含 resources/app.asar 的 ZCode 安装目录。"""
+    env = os.environ if environ is None else environ
+    candidates = []
+    override = env.get("ZCODE_APP")
+    if override:
+        candidates.append(Path(override))
+    for base in (env.get("LOCALAPPDATA"), env.get("ProgramFiles"), env.get("ProgramFiles(x86)")):
+        if not base:
+            continue
+        for sub in ("Programs/Zcode", "Programs/ZCode", "Zcode", "ZCode"):
+            candidates.append(Path(base) / sub)
+    for candidate in candidates:
+        if (candidate / "resources" / "app.asar").is_file():
+            return candidate
+    return None
+
+
+APP_DIR = find_app_dir()
+RESOURCES_DIR = APP_DIR / "resources" if APP_DIR else None
+ASAR_FILE = RESOURCES_DIR / "app.asar" if RESOURCES_DIR else None
+ASAR_BAK_FILE = RESOURCES_DIR / "app.asar.original.bak" if RESOURCES_DIR else None
+UNPACKED_DIR = RESOURCES_DIR / "app.asar.unpacked" if RESOURCES_DIR else None
+UNPACKED_BAK_DIR = RESOURCES_DIR / "app.asar.unpacked.original.bak" if RESOURCES_DIR else None
+
+
+def run(cmd):
+    res = subprocess.run(cmd, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
     if res.returncode != 0:
         print(f"❌ 命令执行失败: {' '.join(str(c) for c in cmd)}")
-        print(res.stderr.strip() or res.stdout.strip())
+        print((res.stderr or res.stdout).strip()[:1500])
     return res
 
 
 def check_prerequisites():
-    if not ZCODE_APP.exists():
-        print(f"❌ 找不到 ZCode 应用程序: {ZCODE_APP}")
+    if not APP_DIR:
+        print("❌ 未找到 ZCode 安装目录；可用环境变量 ZCODE_APP 指定")
         return False
-    if not ASAR_FILE.exists():
+    if not ASAR_FILE.is_file():
         print(f"❌ 找不到 ZCode 核心资源: {ASAR_FILE}")
         return False
-    if not PULLER_JS_FILE.exists():
-        print(f"❌ 找不到注入脚本源码: {PULLER_JS_FILE}")
+    if not PULLER_JS_FILE.is_file():
+        print(f"❌ 找不到注入脚本: {PULLER_JS_FILE}")
         return False
+    for exe in ("node", "npx"):
+        if not shutil.which(exe):
+            print(f"❌ 未找到 {exe}，请先安装 Node.js 并确保在 PATH 中")
+            return False
     return True
 
 
-def read_asar_header(asar_path: Path):
+def zcode_running():
+    if not IS_WINDOWS:
+        return False
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq ZCode.exe", "/NH"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+        ).stdout
+    except Exception:
+        return False
+    return "zcode.exe" in out.lower()
+
+
+# --------------------------------------------------------------------------
+# asar 读写：兼容「头部直接是 JSON」与「头部是 Pickle 包装」两种布局
+# --------------------------------------------------------------------------
+
+def _parse_header(fh):
+    """返回 (header dict, 内容区起始偏移)。"""
+    prefix = fh.read(8)
+    if len(prefix) < 8:
+        raise ValueError("asar 头部不完整")
+    header_len = struct.unpack("<I", prefix[4:8])[0]
+    if not 0 < header_len < 64 * 1024 * 1024:
+        raise ValueError("asar 头部长度异常")
+    block = fh.read(header_len)
+    if len(block) != header_len:
+        raise ValueError("asar 头部读取不完整")
+
+    if block.lstrip()[:1] == b"{":
+        raw = block
+    else:
+        json_len = struct.unpack("<I", block[4:8])[0]
+        if not 0 < json_len <= len(block) - 8:
+            raise ValueError("asar 头部 JSON 长度异常")
+        raw = block[8:8 + json_len]
+    # 头部 JSON 后可能有 4 字节对齐填充，raw_decode 可忽略尾部内容
+    return json.JSONDecoder().raw_decode(raw.decode("utf-8"))[0], 8 + header_len
+
+
+def read_asar_header(asar_path):
     with open(asar_path, "rb") as fh:
-        head = fh.read(16)
-        json_len = int.from_bytes(head[8:12], "little")
-        raw = fh.read(json_len).decode("utf-8", errors="replace")
-    # 头部 JSON 会按 4 字节对齐补位，raw_decode 可忽略尾部填充
-    return json.JSONDecoder().raw_decode(raw)[0]
+        return _parse_header(fh)
 
 
 def collect_asar_files(header):
@@ -90,107 +152,161 @@ def collect_asar_files(header):
     return dict(walk(header.get("files", {})))
 
 
-def official_unpacked_files():
-    """官方原版中被标记为 unpacked 的文件集合（用于校验我们是否原样保留）。"""
-    target = ASAR_BAK_FILE if ASAR_BAK_FILE.exists() else ASAR_FILE
-    if not target.exists():
-        return set()
+def read_file_from_asar(asar_path, rel_path):
+    """从 asar 二进制中直接读取单个文件。"""
     try:
-        entries = collect_asar_files(read_asar_header(target))
-        return {path for path, entry in entries.items() if entry.get("unpacked")}
+        with open(asar_path, "rb") as fh:
+            header, base = _parse_header(fh)
+            parts = rel_path.strip("/").split("/")
+            cur = header.get("files", {})
+            for idx, part in enumerate(parts):
+                if part not in cur:
+                    return ""
+                if idx == len(parts) - 1:
+                    entry = cur[part]
+                    if "offset" not in entry or "size" not in entry:
+                        return ""
+                    fh.seek(base + int(entry["offset"]))
+                    return fh.read(int(entry["size"])).decode("utf-8", "replace")
+                cur = cur[part].get("files", {})
     except Exception:
-        return set()
+        return ""
+    return ""
+
+
+def asar_has_marker(asar_path):
+    try:
+        header, _ = read_asar_header(asar_path)
+        return any(INJECTION_MARKER in path for path in collect_asar_files(header))
+    except Exception:
+        return False
+
+
+# --------------------------------------------------------------------------
+# 备份与还原
+# --------------------------------------------------------------------------
+
+def backup_unpacked():
+    if not UNPACKED_DIR.is_dir():
+        return
+    if UNPACKED_BAK_DIR.exists():
+        shutil.rmtree(UNPACKED_BAK_DIR)
+    shutil.copytree(UNPACKED_DIR, UNPACKED_BAK_DIR)
 
 
 def backup_asar():
-    # 检查当前 ASAR 是否未注入（即当前为官方原版）
-    is_clean_official = False
-    if ASAR_FILE.exists():
-        try:
-            header = read_asar_header(ASAR_FILE)
-            entries = collect_asar_files(header)
-            is_clean_official = not any(INJECTION_MARKER in p for p in entries)
-        except Exception:
-            is_clean_official = False
+    injected = asar_has_marker(ASAR_FILE)
+    try:
+        if not ASAR_BAK_FILE.exists():
+            if injected:
+                print("❌ 当前 app.asar 已被注入，但找不到原版备份。")
+                print("   请先重装或修复 ZCode，再重新注入。")
+                return False
+            print("📦 正在创建原版备份（首次执行）...")
+            shutil.copy2(ASAR_FILE, ASAR_BAK_FILE)
+            backup_unpacked()
+            print(f"  ✅ 备份已保存: {ASAR_BAK_FILE}")
+            return True
 
-    if not ASAR_BAK_FILE.exists():
-        print("📦 正在创建原始 app.asar 完整备份 (仅首次执行)...")
-        shutil.copy2(ASAR_FILE, ASAR_BAK_FILE)
-        print(f"  ✅ 备份已保存至: {ASAR_BAK_FILE}")
-    elif is_clean_official:
-        # 如果当前 app.asar 是官方原版且与备份不一致（如 ZCode 升级了），同步更新备份
-        try:
-            if ASAR_FILE.stat().st_size != ASAR_BAK_FILE.stat().st_size:
-                print("📦 检测到官方新版本 app.asar，正在更新原版备份...")
-                shutil.copy2(ASAR_FILE, ASAR_BAK_FILE)
-                print(f"  ✅ 原版备份已更新至: {ASAR_BAK_FILE}")
-            else:
-                print(f"  ℹ️ 已存在原版备份: {ASAR_BAK_FILE}")
-        except Exception:
-            print(f"  ℹ️ 已存在原版备份: {ASAR_BAK_FILE}")
-    else:
-        print(f"  ℹ️ 已存在原版备份: {ASAR_BAK_FILE}")
+        if injected:
+            print(f"  ℹ️ 使用已有备份: {ASAR_BAK_FILE}")
+            return True
+
+        # 当前是官方原版：大小与备份不同说明 ZCode 升级过，刷新备份
+        if ASAR_FILE.stat().st_size != ASAR_BAK_FILE.stat().st_size:
+            print("📦 检测到 ZCode 已升级，正在刷新原版备份...")
+            shutil.copy2(ASAR_FILE, ASAR_BAK_FILE)
+            backup_unpacked()
+        else:
+            print(f"  ℹ️ 使用已有备份: {ASAR_BAK_FILE}")
+        return True
+    except OSError as exc:
+        print(f"❌ 备份失败（可能需要管理员权限）: {exc}")
+        return False
+
+
+def _copy_atomic(src, dst):
+    tmp = dst.with_name(dst.name + ".puller.tmp")
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _replace_file(src, dst):
+    """优先同盘原子替换；跨盘时先复制到目标目录再替换。"""
+    try:
+        os.replace(src, dst)
+        return
+    except OSError:
+        pass
+    tmp = dst.with_name(dst.name + ".puller.tmp")
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
 
 
 def restore_asar():
-    if not ASAR_BAK_FILE.exists():
-        print(f"❌ 找不到原始备份文件: {ASAR_BAK_FILE}")
+    if not APP_DIR:
+        print("❌ 未找到 ZCode 安装目录；可用环境变量 ZCODE_APP 指定")
         return False
+    if not ASAR_BAK_FILE.exists():
+        print(f"❌ 找不到原版备份: {ASAR_BAK_FILE}")
+        return False
+    if zcode_running():
+        print("❌ ZCode 正在运行，请完全退出后再还原")
+        return False
+
     print("🔄 正在还原 ZCode 核心包至原版...")
-    shutil.copy2(ASAR_BAK_FILE, ASAR_FILE)
-    print("🎉 还原成功！ZCode 已恢复至原版状态。")
-    print("💡 请完全退出并重新打开 ZCode 即可生效。")
+    try:
+        _copy_atomic(ASAR_BAK_FILE, ASAR_FILE)
+        if UNPACKED_BAK_DIR.is_dir():
+            if UNPACKED_DIR.exists():
+                shutil.rmtree(UNPACKED_DIR)
+            shutil.copytree(UNPACKED_BAK_DIR, UNPACKED_DIR)
+    except OSError as exc:
+        print(f"❌ 还原失败: {exc}")
+        return False
+
+    print("🎉 还原成功，请重新打开 ZCode。")
     return True
 
 
 # --------------------------------------------------------------------------
-# 锚点推导：压缩后的变量名随版本变化，这里全部动态识别
+# 注入锚点：压缩后的变量名随版本变化，这里动态推导
 # --------------------------------------------------------------------------
 
-def derive_main_anchor(content: str):
-    """返回 (ipcMain 变量名, 锚点字符串)。"""
+def derive_main_anchor(content):
     match = re.search(r'([A-Za-z_$][\w$]*)\.handle\(([A-Za-z_$][\w$]*)\.SaveMcpToUserDirectory', content)
     if not match:
         return None, None
-    ipc_var = match.group(1)
-    return ipc_var, match.group(0)
+    return match.group(1), match.group(0)
 
 
-def derive_preload_anchor(content: str):
-    """返回 (contextBridge 变量名, ipcRenderer 变量名, 锚点字符串)。"""
+def derive_preload_anchor(content):
     match = re.search(r'([A-Za-z_$][\w$]*)\.contextBridge\.exposeInMainWorld\("zcode",\{', content)
     if not match:
         return None, None, None
     bridge_var = match.group(1)
-
     counter = {}
     for var in re.findall(r'([A-Za-z_$][\w$]*)\.ipcRenderer\.invoke', content):
         counter[var] = counter.get(var, 0) + 1
     if not counter:
         return None, None, None
-    ipc_renderer_var = max(counter.items(), key=lambda kv: kv[1])[0]
-    return bridge_var, ipc_renderer_var, match.group(0)
+    ipc_var = max(counter.items(), key=lambda kv: kv[1])[0]
+    return bridge_var, ipc_var, match.group(0)
 
 
 # --------------------------------------------------------------------------
 # 被注入的代码片段
 # --------------------------------------------------------------------------
 
-# 拉取模型的注入代码：普通字符串 + 占位符替换，避免 f-string 里大量花括号转义出错。
-# 失败时把「试过哪些地址、各自什么结果」拼进 error（旧版把异常静默吞掉，界面上只剩一句
-# "未能获取到模型列表"，无从排查）。
 MAIN_FETCH_TEMPLATE = r"""
 @IPC@.handle("@CHANNEL@",async(e,{baseUrl:u,apiKey:k})=>{try{
 let{default:ht}=await import("node:https"),{default:h}=await import("node:http");
 let clean=(u||"").trim().replace(/\/+$/,""),key=(k||"").trim(),candidates=[];
 if(/[^\x20-\x7e]/.test(key))return{success:!1,error:"界面上的 API Key 是掩码回显，不是真实密钥；请确认该供应商已保存后重试"};
-if(clean.endsWith("/v1")){candidates.push(clean+"/models");candidates.push(clean.replace(/\/v1$/,"")+"/models")}
-else{candidates.push(clean+"/v1/models");candidates.push(clean+"/models")}
-if(clean.endsWith("/api")){candidates.unshift(clean+"/v1/models")}
+let add=b=>{if(b.endsWith("/v1")){candidates.push(b+"/models");candidates.push(b.replace(/\/v1$/,"")+"/models")}else{candidates.push(b+"/v1/models");candidates.push(b+"/models")}};
+add(clean);
 let stripped=clean.replace(/\/(?:anthropic|chat\/completions|messages)$/,"");
-if(stripped!==clean){
-if(stripped.endsWith("/v1")){candidates.push(stripped+"/models");candidates.push(stripped.replace(/\/v1$/,"")+"/models")}
-else{candidates.push(stripped+"/v1/models");candidates.push(stripped+"/models")}}
+if(stripped!==clean)add(stripped);
 candidates=[...new Set(candidates)];
 let diag=[];
 for(let cur of candidates){
@@ -218,8 +334,7 @@ return{success:!1,error:"未能获取到模型列表（Base URL: "+clean+"，API
 """
 
 
-def build_main_patch(ipc_var: str) -> str:
-    """注入 main 进程 IPC 处理器。用逗号连接，兼容逗号表达式与语句两种上下文。"""
+def build_main_patch(ipc_var):
     head = (
         f'{ipc_var}.handle("{IPC_READ}",async()=>{{try{{let{{default:f}}=await import("node:fs"),'
         f'{{default:p}}=await import("node:path"),{{default:o}}=await import("node:os"),'
@@ -232,15 +347,13 @@ def build_main_patch(ipc_var: str) -> str:
         f'file=p.join(o.homedir(),{json.dumps(PROVIDER_CONFIG_RELATIVE[0])},'
         f'{json.dumps(PROVIDER_CONFIG_RELATIVE[1])},{json.dumps(PROVIDER_CONFIG_RELATIVE[2])}),'
         f'tmp=file+".puller.tmp";f.writeFileSync(tmp,JSON.stringify(d,null,2),"utf-8");'
-        f'try{{f.chmodSync(tmp,384)}}catch{{}}f.renameSync(tmp,file);return{{success:!0}}}}'
-f'catch(e){{return{{success:!1,error:String(e)}}}}}}),'
+        f'f.renameSync(tmp,file);return{{success:!0}}}}'
+        f'catch(e){{return{{success:!1,error:String(e)}}}}}}),'
     )
-    fetch = MAIN_FETCH_TEMPLATE.replace("@IPC@", ipc_var).replace("@CHANNEL@", IPC_FETCH)
-    return head + fetch
+    return head + MAIN_FETCH_TEMPLATE.replace("@IPC@", ipc_var).replace("@CHANNEL@", IPC_FETCH)
 
 
-def build_preload_patch(bridge_var: str, ipc_var: str) -> str:
-    """注入 preload 桥接方法，紧跟在 exposeInMainWorld("zcode",{ 之后。"""
+def build_preload_patch(ipc_var):
     return (
         f'readProviderConfigFile:s(()=>{ipc_var}.ipcRenderer.invoke("{IPC_READ}"),"readProviderConfigFile"),'
         f'writeProviderConfigFile:s(t=>{ipc_var}.ipcRenderer.invoke("{IPC_WRITE}",t),"writeProviderConfigFile"),'
@@ -249,249 +362,174 @@ def build_preload_patch(bridge_var: str, ipc_var: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# 校验辅助
+# 打包校验
 # --------------------------------------------------------------------------
 
-def syntax_check(path: Path, label: str) -> bool:
-    """用 node --check 校验注入后的产物语法是否仍然合法。"""
-    suffix = ".mjs" if path.suffix == ".js" else path.suffix
-    probe = Path("/tmp/zcode_syntax_probe") / (path.stem + suffix)
-    probe.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, probe)
-    res = subprocess.run(["node", "--check", str(probe)], capture_output=True, text=True)
-    if res.returncode != 0:
-        print(f" {label} 语法校验未通过:\n{res.stderr.strip()[:800]}")
-        return False
-    print(f"  ✅ {label} 语法校验通过")
-    return True
-
-
-def read_file_from_asar(asar_path: Path, rel_path: str) -> str:
-    """直接从 asar 二进制中毫秒级读取单个文件，免除整包提取的几十秒磁盘 I/O。"""
+def official_unpacked_files():
+    target = ASAR_BAK_FILE if ASAR_BAK_FILE and ASAR_BAK_FILE.exists() else ASAR_FILE
+    if not target or not target.exists():
+        return set()
     try:
-        with open(asar_path, "rb") as fh:
-            fh.seek(12)
-            header_len = struct.unpack("<I", fh.read(4))[0]
-            header_json = fh.read(header_len).decode("utf-8")
-            header = json.loads(header_json)
-            base_offset = fh.tell()
-
-            parts = rel_path.strip("/").split("/")
-            cur = header.get("files", {})
-            for idx, part in enumerate(parts):
-                if part not in cur:
-                    return ""
-                if idx == len(parts) - 1:
-                    entry = cur[part]
-                    if "offset" in entry and "size" in entry:
-                        fh.seek(base_offset + int(entry["offset"]))
-                        return fh.read(int(entry["size"])).decode("utf-8", errors="replace")
-                    return ""
-                cur = cur[part].get("files", {})
+        header, _ = read_asar_header(target)
+        return {path for path, entry in collect_asar_files(header).items() if entry.get("unpacked")}
     except Exception:
-        return ""
-    return ""
+        return set()
 
 
-def verify_packed_asar(asar_path: Path):
-    entries = collect_asar_files(read_asar_header(asar_path))
+def verify_packed_asar(asar_path):
+    header, _ = read_asar_header(asar_path)
+    entries = collect_asar_files(header)
     unpacked_now = {path for path, entry in entries.items() if entry.get("unpacked")}
-
-    expected_unpacked = official_unpacked_files()
-    missing_unpack = sorted(expected_unpacked - unpacked_now)
+    missing_unpack = sorted(official_unpacked_files() - unpacked_now)
 
     checks = {
         "renderer 注入脚本": "out/renderer/zcode-model-puller.js" in entries,
         "原生模块保持 unpacked": not missing_unpack,
+        "preload 桥接": "readProviderConfigFile" in read_file_from_asar(asar_path, "out/preload/index.cjs"),
+        "main IPC": IPC_READ in read_file_from_asar(asar_path, "out/main/index.js"),
+        "index.html 入口": "zcode-model-puller.js" in read_file_from_asar(asar_path, "out/renderer/index.html"),
     }
     for path in missing_unpack:
-        print(f"  ️ 原生模块未被解包: {path}")
-
-    # 内容级毫秒级校验
-    index_html = read_file_from_asar(asar_path, "out/renderer/index.html")
-    preload = read_file_from_asar(asar_path, "out/preload/index.cjs")
-    main = read_file_from_asar(asar_path, "out/main/index.js")
-
-    checks["preload 桥接"] = "readProviderConfigFile" in preload
-    checks["main IPC"] = IPC_READ in main
-    checks["index.html 入口"] = "zcode-model-puller.js" in index_html
-
-    ok = all(checks.values())
+        print(f"  ❌ 原生文件未被解包: {path}")
     for name, passed in checks.items():
         print(f"  {'✅' if passed else '❌'} {name}")
-    print(f"  ℹ️ 解包文件数: {len(unpacked_now)}（官方 {len(expected_unpacked)}）")
-    return ok
+    return all(checks.values())
+
+
+def syntax_check(path, label):
+    node = shutil.which("node")
+    probe_dir = TMP_DIR / "syntax"
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    probe = probe_dir / (path.stem + (".mjs" if path.suffix == ".js" else path.suffix))
+    shutil.copy2(path, probe)
+    res = subprocess.run([node, "--check", str(probe)], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    if res.returncode != 0:
+        print(f" ❌ {label} 语法校验未通过:\n{res.stderr.strip()[:800]}")
+        return False
+    print(f"  ✅ {label} 语法校验通过")
+    return True
 
 
 # --------------------------------------------------------------------------
 # 主流程
 # --------------------------------------------------------------------------
 
-def acquire_inject_lock():
-    """
-    与更新守护（watch_reinstall.py）互斥，避免两处同时重新打包 app.asar。
-    返回 (是否可继续, 需要释放的句柄)；由守护进程调用时无需重复加锁。
-    """
-    if os.environ.get("ZCODE_PULLER_INJECT_LOCK_HELD") == "1":
-        return True, None
-    INJECT_LOCK.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(INJECT_LOCK, "w")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        handle.close()
-        print("❌ 已有注入任务正在进行（可能由更新守护触发），请稍后再试")
-        return False, None
-    return True, handle
-
-
-def record_state_for_watcher():
-    """记录注入后的指纹，让更新守护知道这个构建已处理过（不影响功能，失败可忽略）。"""
-    if os.environ.get("ZCODE_PULLER_INJECT_LOCK_HELD") == "1":
-        return  # 由守护进程触发时，它会自己记录
-    try:
-        sys.path.insert(0, str(SCRIPT_DIR))
-        import watch_reinstall
-
-        watch_reinstall.seed()
-    except Exception:
-        pass
-
-
 def install_injection():
-    acquired, lock = acquire_inject_lock()
-    if not acquired:
-        return False
-    try:
-        return _install_injection_locked()
-    finally:
-        if lock:
-            lock.close()
-
-
-def _install_injection_locked():
     if not check_prerequisites():
         return False
+    if zcode_running():
+        print("❌ ZCode 正在运行。请从托盘/任务管理器完全退出 ZCode.exe 后再注入。")
+        return False
+    if not backup_asar():
+        return False
 
-    backup_asar()
-
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
     if WORK_DIR.exists():
         shutil.rmtree(WORK_DIR)
-    WORK_DIR.mkdir(parents=True, exist_ok=True)
 
-    print("🚀 正在解压核心包 (app.asar)...")
-    res = run(["npx", "--yes", "@electron/asar", "extract", str(ASAR_FILE), str(WORK_DIR)])
-    if res.returncode != 0:
+    print("🚀 正在解包 app.asar（需要几分钟）...")
+    npx = shutil.which("npx")
+    if run([npx, "--yes", "@electron/asar", "extract", str(ASAR_FILE), str(WORK_DIR)]).returncode != 0:
         return False
 
     renderer_dir = WORK_DIR / "out" / "renderer"
     preload_cjs = WORK_DIR / "out" / "preload" / "index.cjs"
     main_js = WORK_DIR / "out" / "main" / "index.js"
     index_html = renderer_dir / "index.html"
-
     for required in (preload_cjs, main_js, index_html):
         if not required.exists():
             print(f"❌ 解包结果缺少关键文件: {required}")
             return False
 
-    # 1. 前端脚本 + 入口
+    # 1. renderer：注入脚本 + 入口
     shutil.copy2(PULLER_JS_FILE, renderer_dir / "zcode-model-puller.js")
     if not syntax_check(renderer_dir / "zcode-model-puller.js", "renderer 注入脚本"):
         return False
-    print("  ✅ 已写入前端注入脚本")
-
     html_content = index_html.read_text(encoding="utf-8")
     script_tag = '<script type="module" src="./zcode-model-puller.js"></script>'
     if script_tag not in html_content:
         if "</body>" not in html_content:
-            print(" index.html 中找不到 </body>，无法挂载入口")
+            print("❌ index.html 中找不到 </body>")
             return False
-        html_content = html_content.replace("</body>", f"  {script_tag}\n  </body>")
-        index_html.write_text(html_content, encoding="utf-8")
-        print("  ✅ 已在 index.html 中挂载启动入口")
-    else:
-        print("  ℹ️ index.html 已包含启动入口")
+        index_html.write_text(
+            html_content.replace("</body>", f"  {script_tag}\n  </body>"),
+            encoding="utf-8",
+        )
+    print("  ✅ 已挂载前端脚本")
 
-    # 2. preload 扩展
+    # 2. preload：扩展 window.zcode
     preload_content = preload_cjs.read_text(encoding="utf-8")
-    if "readProviderConfigFile" in preload_content:
-        print("  ℹ️ preload 已包含官方扩展 API")
-    else:
-        bridge_var, ipc_var, anchor = derive_preload_anchor(preload_content)
+    if "readProviderConfigFile" not in preload_content:
+        _, ipc_var, anchor = derive_preload_anchor(preload_content)
         if not anchor:
-            print("❌ 未能在 preload 中定位 contextBridge.exposeInMainWorld(\"zcode\") 锚点")
+            print('❌ 未找到 preload 锚点 contextBridge.exposeInMainWorld("zcode")')
             return False
-        preload_content = preload_content.replace(anchor, anchor + build_preload_patch(bridge_var, ipc_var), 1)
+        preload_content = preload_content.replace(
+            anchor, anchor + build_preload_patch(ipc_var), 1
+        )
         preload_cjs.write_text(preload_content, encoding="utf-8")
         if not syntax_check(preload_cjs, "preload"):
             return False
-        print(f"  ✅ 已在 preload 进程扩展 window.zcode API (ipcRenderer → {ipc_var})")
+        print(f"  ✅ 已扩展 window.zcode API（ipcRenderer → {ipc_var}）")
 
-    # 3. main 进程 IPC
+    # 3. main：注册 IPC
     main_content = main_js.read_text(encoding="utf-8")
-    if IPC_READ in main_content:
-        print("  ℹ️ main 已包含安全 IPC 处理器")
-    else:
+    if IPC_READ not in main_content:
         ipc_var, anchor = derive_main_anchor(main_content)
         if not anchor:
-            print("❌ 未能在 main 中定位 SaveMcpToUserDirectory 锚点，ZCode 版本结构可能已变化")
+            print("❌ 未找到 main 锚点 SaveMcpToUserDirectory，ZCode 结构可能已变化")
             return False
-        main_content = main_content.replace(anchor, build_main_patch(ipc_var) + anchor, 1)
-        main_js.write_text(main_content, encoding="utf-8")
+        main_js.write_text(main_content.replace(anchor, build_main_patch(ipc_var) + anchor, 1),
+                           encoding="utf-8")
         if not syntax_check(main_js, "main"):
             return False
-        print(f"  ✅ 已在主进程挂载安全 IPC 处理器 (ipcMain → {ipc_var})")
+        print(f"  ✅ 已注册主进程 IPC（ipcMain → {ipc_var}）")
 
-    # 4. 重新打包（原生模块保持解包，避免 node-pty / ssh2 无法加载）
+    # 4. 重新打包
     print("📦 正在重新打包 app.asar...")
     if TEMP_ASAR.exists():
         TEMP_ASAR.unlink()
-    pack_cmd = ["npx", "--yes", "@electron/asar", "pack", str(WORK_DIR), str(TEMP_ASAR)]
-    for glob in UNPACK_GLOBS:
-        pack_cmd += ["--unpack", glob]
-    res = run(pack_cmd)
-    if res.returncode != 0:
+    if run([npx, "--yes", "@electron/asar", "pack", str(WORK_DIR), str(TEMP_ASAR),
+            "--unpack", UNPACK_GLOB]).returncode != 0:
         return False
 
     print("🔍 正在校验打包结果...")
-    if not verify_packed_asar(TEMP_ASAR):
+    try:
+        ok = verify_packed_asar(TEMP_ASAR)
+    except Exception as exc:
+        print(f"❌ 校验失败: {exc}")
+        ok = False
+    if not ok:
         print("❌ 打包结果校验失败，已放弃替换（原 app.asar 未被修改）")
         return False
 
-    # 记录原 unpacked 目录中各文件的权限，替换后原样还原
-    original_modes = {}
-    if UNPACKED_DIR.exists():
-        for path in UNPACKED_DIR.rglob("*"):
-            if path.is_file():
-                original_modes[path.relative_to(UNPACKED_DIR).as_posix()] = path.stat().st_mode & 0o777
-
-    shutil.move(str(TEMP_ASAR), str(ASAR_FILE))
+    # 5. 落盘：先 asar，再 unpacked 目录
+    try:
+        _replace_file(TEMP_ASAR, ASAR_FILE)
+    except OSError as exc:
+        print(f"❌ 替换 app.asar 失败: {exc}")
+        return False
 
     repacked_unpacked = Path(str(TEMP_ASAR) + ".unpacked")
-    if repacked_unpacked.exists():
-        if UNPACKED_DIR.exists():
-            shutil.rmtree(UNPACKED_DIR)
-        shutil.move(str(repacked_unpacked), str(UNPACKED_DIR))
-        for rel, mode in original_modes.items():
-            target = UNPACKED_DIR / rel
-            if target.exists():
-                os.chmod(target, mode)
+    if repacked_unpacked.is_dir():
+        try:
+            if UNPACKED_DIR.exists():
+                shutil.rmtree(UNPACKED_DIR)
+            shutil.move(str(repacked_unpacked), str(UNPACKED_DIR))
+        except OSError as exc:
+            print(f"❌ 替换 app.asar.unpacked 失败: {exc}")
+            print("   可运行 python inject_tool.py --restore 还原")
+            return False
 
     shutil.rmtree(WORK_DIR, ignore_errors=True)
-    record_state_for_watcher()
-
     print("\n🎉 注入成功！")
-    print("✨ 本次适配内容：")
-    print("   1. 供应商配置迁移至 provider_config.json（ZCode 3.12+ 新结构）")
-    print("   2. 注入锚点动态推导，不再依赖压缩后的变量名")
-    print("   3. 保持 node-pty / ssh2 原生模块 unpacked，终端功能不受影响")
-    print("   4. 写入后由 host 轮询自动重载，模型列表 UI 自动刷新")
-    print("💡 请完全退出并重新打开 ZCode（Command + Q 退出后再启动）即可体验！")
+    print("💡 请完全退出 ZCode 后重新打开，进入「设置 → 模型设置 → 自定义供应商」查看新按钮。")
     return True
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in ["--restore", "--uninstall", "-r"]:
-        restore_asar()
-    else:
-        sys.exit(0 if install_injection() else 1)
+    action = sys.argv[1] if len(sys.argv) > 1 else ""
+    if action in ("--restore", "--uninstall", "-r"):
+        sys.exit(0 if restore_asar() else 1)
+    sys.exit(0 if install_injection() else 1)
