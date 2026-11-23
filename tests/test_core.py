@@ -3,7 +3,6 @@ import json
 import struct
 
 import inject_tool
-import zcode_sync
 
 
 def _write_asar(path, files, pickle_format=True):
@@ -99,66 +98,3 @@ def test_build_patches():
     preload_patch = inject_tool.build_preload_patch("ipc")
     assert 'ipc.ipcRenderer.invoke("zcode:puller:write-provider-config"' in preload_patch
     assert "readProviderConfigFile" in preload_patch
-
-
-def test_candidate_model_urls():
-    assert zcode_sync.candidate_model_urls("https://api.example.com") == [
-        "https://api.example.com/v1/models",
-        "https://api.example.com/models",
-    ]
-    assert zcode_sync.candidate_model_urls("https://api.example.com/v1/") == [
-        "https://api.example.com/v1/models",
-        "https://api.example.com/models",
-    ]
-    assert zcode_sync.candidate_model_urls("https://api.example.com/anthropic") == [
-        "https://api.example.com/anthropic/v1/models",
-        "https://api.example.com/anthropic/models",
-        "https://api.example.com/v1/models",
-        "https://api.example.com/models",
-    ]
-    assert zcode_sync.candidate_model_urls("") == []
-
-
-def test_provider_model_ids():
-    pcfg = {"personalModelIds": ["a", "b", "a", " ", ""], "modelOrder": ["b", "c"]}
-    assert zcode_sync.provider_model_ids(pcfg) == ["a", "b", "c"]
-    assert zcode_sync.provider_model_ids({}) == []
-
-
-def test_list_providers():
-    config = {
-        "config": {
-            "providerConfigRules": {
-                "providerRules": [
-                    {"providerId": "ok", "config": {"access": {"type": "api-key"},
-                                                    "api": {"baseUrl": "https://example.com"}}},
-                    {"providerId": "oauth", "config": {"access": {"type": "oauth"},
-                                                       "api": {"baseUrl": "https://example.com"}}},
-                    {"providerId": "nourl", "config": {"access": {"type": "api-key"}, "api": {}}},
-                    "not-a-dict",
-                ]
-            }
-        }
-    }
-    assert [r["providerId"] for r in zcode_sync.list_providers(config)] == ["ok"]
-
-
-def test_add_models_to_rule():
-    rule = {"providerId": "p1", "config": {}}
-    config_data = {
-        "config": {
-            "modelConfigRules": {
-                "providerModelRules": [
-                    {"providerId": "p1", "modelId": "m0", "config": {"temperature": 0.5}},
-                ]
-            }
-        }
-    }
-    zcode_sync.add_models_to_rule(config_data, rule, ["m1", "m0"])
-    assert rule["config"]["personalModelIds"] == ["m1", "m0"]
-    assert rule["config"]["modelOrder"] == ["m1", "m0"]
-    rules = config_data["config"]["modelConfigRules"]["providerModelRules"]
-    assert len(rules) == 2
-    added = [r for r in rules if r["modelId"] == "m1"]
-    assert added and added[0]["config"] == {"temperature": 0.5}
-    assert added[0]["config"] is not rules[0]["config"]

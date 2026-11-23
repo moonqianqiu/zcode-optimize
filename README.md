@@ -1,8 +1,6 @@
 # ⚡️ ZCode Model Puller（Windows 版）
 
-为 ZCode 自定义供应商注入「⚡️ 自动拉取模型」按钮，或用命令行批量同步模型列表。
-
-> 本分支是上游项目的 **Windows-only 精简版**：移除 macOS 支持与更新守护（watch），只保留注入、还原、CLI 同步和连通测试。
+为 ZCode 自定义供应商注入「⚡️ 自动拉取模型」按钮：点一下拉取供应商的模型列表，勾选后直接写回配置并刷新界面。
 
 <p align="center">
   <img src="./assets/model-list-and-button.png" alt="模型列表与自动拉取按钮" width="80%" />
@@ -10,10 +8,12 @@
 
 ## 功能
 
-- **一键注入**：在「+ 添加模型」旁新增按钮，拉取供应商模型列表，勾选后直接写回配置。
-- **命令行同步**：`python run.py --sync`，无需修改客户端。
-- **一键还原**：`python run.py --restore`，恢复官方原版 `app.asar`。
-- **连通测试**：`python run.py --test`，验证任意 Base URL / API Key。
+- **注入按钮**：在「+ 添加模型」旁新增「⚡️ 自动拉取模型」，样式跟随原生按钮和深浅主题。
+- **快速添加模型**：点按钮 → 自动拉取供应商 `/models` → 智能区分「已添加 / 新模型」→ 勾选保存 → 自动刷新列表。
+- **免 CORS**：拉取和读写配置走 Electron 主进程 IPC，不受浏览器跨域限制。
+- **一键还原**：随时恢复官方原版 `app.asar`。
+
+不包含命令行同步等额外功能；所有模型拉取与写回都在注入的界面按钮里完成。
 
 ## 环境要求
 
@@ -25,16 +25,28 @@
 ## 使用
 
 ```bat
-python run.py --sync      :: 命令行同步模型列表
-python run.py --inject    :: 注入「自动拉取模型」按钮
+python run.py --inject    :: 注入按钮
 python run.py --restore   :: 还原 ZCode 原版
-python run.py --test      :: 测试 URL / API Key
 python run.py             :: 交互菜单
+```
+
+也可以直接双击 `start.bat` 打开菜单；带参数时等价于 `python run.py ...`：
+
+```bat
+start.bat --inject
 ```
 
 - 注入/还原前请从托盘完全退出 ZCode。
 - 注入流程：备份 → 解包 → 注入 → 重新打包 → 校验 → 替换，需要几分钟。
 - ZCode 不在默认位置时，用环境变量指定：`set ZCODE_APP=D:\path\to\Zcode`。
+
+## 按钮工作流程
+
+1. 在设置页找到当前供应商表单，读取 Base URL / API Key。
+2. 通过主进程请求模型列表（自动探测 `/v1/models`、`/models` 等地址）。
+3. 弹窗展示模型：已添加的默认不勾选，新模型默认全选，支持搜索。
+4. 确认后写回 `%USERPROFILE%\.zcode\v2\provider_config.json`。
+5. 自动触发官方刷新，新的模型卡片立即出现。
 
 ## ZCode 升级后
 
@@ -54,9 +66,9 @@ python run.py             :: 交互菜单
 ```text
 zcode-model-puller/
 ├── run.py                  # 命令行入口
-├── zcode_sync.py           # 配置读写、模型拉取、CLI 同步
+├── start.bat               # Windows 启动器（双击打开菜单）
 ├── inject_tool.py          # Windows 注入 / 还原
-├── zcode-model-puller.js   # 注入到前端的 UI 脚本
+├── zcode-model-puller.js   # 注入到前端的按钮与交互
 ├── tests/test_core.py      # 纯函数测试
 └── .github/workflows/      # CI（pytest + node --check）
 ```
