@@ -135,3 +135,19 @@ def test_backup_goes_to_backup_dir(tmp_path, monkeypatch):
     _write_asar(asar, {"out/renderer/zcode-model-puller.js": "x"})
     bak.unlink()
     assert inject_tool.backup_asar() is False
+
+
+def test_renderer_assets_are_wired():
+    names = [name for _, name, _ in inject_tool.RENDERER_ASSETS]
+    assert names == ["zcode-model-puller.js", "zcode-optimize-core.js"]
+    for src, _, _ in inject_tool.RENDERER_ASSETS:
+        assert src.is_file()
+        assert src.stat().st_size > 0
+
+    tags = inject_tool.SCRIPT_TAGS
+    core_tag = next(t for t in tags if "zcode-optimize-core.js" in t)
+    puller_tag = next(t for t in tags if "zcode-model-puller.js" in t)
+    assert 'type="module"' not in core_tag
+    assert 'type="module"' in puller_tag
+    # 经典脚本先执行，module 延后
+    assert tags.index(core_tag) < tags.index(puller_tag)

@@ -1199,7 +1199,19 @@
     addModelBtn.after(pullBtn);
   }
 
-  const observer = new MutationObserver(() => checkAndInject());
+  // 长会话流式输出时 DOM 持续变更；每次变更同步扫按钮会放大开销。
+  // 300ms 合并一次：窗口内重复变更只留一个定时器，流式期间仍会周期扫描；
+  // 启动时在 observer 之后先同步扫一次，保证按钮尽快出现。
+  let injectTimer = null;
+  const scheduleInject = () => {
+    if (injectTimer) return;
+    injectTimer = setTimeout(() => {
+      injectTimer = null;
+      checkAndInject();
+    }, 300);
+  };
+
+  const observer = new MutationObserver(scheduleInject);
   observer.observe(document.body, { childList: true, subtree: true });
   checkAndInject();
 })();

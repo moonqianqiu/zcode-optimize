@@ -5,7 +5,7 @@ ZCode 界面注入与还原（Windows）
 
 - 在 main 进程注入 provider_config 读写与模型拉取 IPC
 - 在 preload 进程扩展 window.zcode API
-- 在 renderer 进程注入「⚡️ 自动拉取模型」按钮
+- 在 renderer 进程注入「⚡️ 自动拉取模型」按钮与长会话卡顿缓解核心
 - 注入前完整备份 app.asar / app.asar.unpacked，随时可一键还原
 
 用法：
@@ -36,6 +36,19 @@ UNPACK_GLOB = "**/{*.node,*.dll,*.exe}"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PULLER_JS_FILE = SCRIPT_DIR / "zcode-model-puller.js"
+CORE_JS_FILE = SCRIPT_DIR / "zcode-optimize-core.js"
+
+# (源文件, asar 内 renderer 文件名, 说明)
+RENDERER_ASSETS = (
+    (PULLER_JS_FILE, "zcode-model-puller.js", "模型拉取按钮"),
+    (CORE_JS_FILE, "zcode-optimize-core.js", "卡顿缓解核心"),
+)
+# 经典脚本先执行，module 延后，两者互不依赖。
+SCRIPT_TAGS = (
+    '<script src="./zcode-optimize-core.js"></script>',
+    '<script type="module" src="./zcode-model-puller.js"></script>',
+)
+
 TMP_DIR = Path(tempfile.gettempdir()) / "zcode_model_puller"
 WORK_DIR = TMP_DIR / "extract"
 TEMP_ASAR = TMP_DIR / "app.repacked.asar"
@@ -88,6 +101,9 @@ def check_prerequisites():
         return False
     if not PULLER_JS_FILE.is_file():
         print(f"❌ 找不到注入脚本: {PULLER_JS_FILE}")
+        return False
+    if not CORE_JS_FILE.is_file():
+        print(f"❌ 找不到卡顿缓解脚本: {CORE_JS_FILE}")
         return False
     for exe in ("node", "npx"):
         if not shutil.which(exe):
@@ -412,13 +428,16 @@ def verify_packed_asar(asar_path):
     entries = collect_asar_files(header)
     unpacked_now = {path for path, entry in entries.items() if entry.get("unpacked")}
     missing_unpack = sorted(official_unpacked_files() - unpacked_now)
+    index_html = read_file_from_asar(asar_path, "out/renderer/index.html")
 
     checks = {
-        "renderer 注入脚本": "out/renderer/zcode-model-puller.js" in entries,
+        "renderer 模型拉取脚本": "out/renderer/zcode-model-puller.js" in entries,
+        "renderer 卡顿缓解脚本": "out/renderer/zcode-optimize-core.js" in entries,
         "原生模块保持 unpacked": not missing_unpack,
         "preload 桥接": "readProviderConfigFile" in read_file_from_asar(asar_path, "out/preload/index.cjs"),
         "main IPC": IPC_READ in read_file_from_asar(asar_path, "out/main/index.js"),
-        "index.html 入口": "zcode-model-puller.js" in read_file_from_asar(asar_path, "out/renderer/index.html"),
+        # 入口名与注入资源表同源，避免两处文件名漂移
+        "index.html 入口": all(name in index_html for _, name, _ in RENDERER_ASSETS),
     }
     for path in missing_unpack:
         print(f"  ❌ 原生文件未被解包: {path}")
@@ -487,20 +506,22 @@ def _install_injection():
             return False
 
     # 1. renderer：注入脚本 + 入口
-    shutil.copy2(PULLER_JS_FILE, renderer_dir / "zcode-model-puller.js")
-    if not syntax_check(renderer_dir / "zcode-model-puller.js", "renderer 注入脚本"):
-        return False
+    for src, name, label in RENDERER_ASSETS:
+        shutil.copy2(src, renderer_dir / name)
+        if not syntax_check(renderer_dir / name, label):
+            return False
     html_content = index_html.read_text(encoding="utf-8")
-    script_tag = '<script type="module" src="./zcode-model-puller.js"></script>'
-    if script_tag not in html_content:
+    missing_tags = [tag for tag in SCRIPT_TAGS if tag not in html_content]
+    if missing_tags:
         if "</body>" not in html_content:
             print("❌ index.html 中找不到 </body>")
             return False
+        block = "\n  ".join(missing_tags)
         index_html.write_text(
-            html_content.replace("</body>", f"  {script_tag}\n  </body>"),
+            html_content.replace("</body>", f"  {block}\n  </body>"),
             encoding="utf-8",
         )
-    print("  ✅ 已挂载前端脚本")
+    print("  ✅ 已挂载前端脚本（模型拉取 + 卡顿缓解）")
 
     # 2. preload：扩展 window.zcode
     preload_content = preload_cjs.read_text(encoding="utf-8")
@@ -575,6 +596,7 @@ def _install_injection():
 
     print("\n🎉 注入成功！")
     print("💡 请完全退出 ZCode 后重新打开，进入「设置 → 模型设置 → 自定义供应商」查看新按钮。")
+    print("💡 卡顿缓解默认开启；Ctrl+Shift+I → Console 里用 __zcodeOptimizeStatus() 查看。")
     return True
 
 
