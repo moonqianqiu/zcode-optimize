@@ -19,12 +19,42 @@
 | `zcode-optimize-core.js` | lagfix 的 O2 / O6 / O7 | 自研重写：合并刷新、大历史保护、滚动期关遮罩 |
 | `inject_tool.py` | 自研 | 不含上游的 macOS watchdog、CLI 同步、主进程采集泵 |
 
+## 吸收范围与取舍
+
+只吸收能减少卡顿或降低自身开销的部分，其余即使上游有也不拿。
+
+### 从 zcode-lagfix 吸收
+
+| 上游机制 | 本地实现 |
+| --- | --- |
+| O2 合并投影通知 | 120ms trailing，按 store 实例计时 |
+| O6 大历史保护 | `totalCount >= 800` 且只加载尾部时拦截 `loadAllOlder` |
+| 滚动期关遮罩 | 滚动时移除消息层 `mask-image`，停滚 180ms 恢复 |
+
+### 明确不吸收
+
+| 上游功能 | 不吸收原因 |
+| --- | --- |
+| 角标 / 设置面板 / 帧统计 / rAF | 常驻 UI 与逐帧开销，不减少卡顿；开关走 Console |
+| 日志泵 / JSONL / `/lagfix report` | 需要主进程采集，超出「渲染端、单次注入」定位 |
+| 检查更新 / 重启 ZCode / 值守进程 | 运维功能，与完全退出后注入的流程冲突 |
+| 多会话 / 定时器 / 切换归因 | 只服务报告，没有消费者 |
+| `content-visibility` | 侵入宿主测高，风险大于收益 |
+| 翻页降频 / 侧栏开合 / 回前台 / 面板常开 | 触发判定脆弱或证据不足 |
+| pending + monitor 收尾 | 本工具要求在 ZCode 完全退出后注入，无需异步收尾 |
+
+### 从 zcode-model-puller 吸收
+
+只吸收适配性修复：供应商 URL 归一化、模型元数据字段、配置路径、按钮锚点。UI 大改不跟。
+
 ## 宿主契约（上游变更时优先核对）
 
 来源：lagfix `AGENTS.md` §5「宿主契约」。
 
 | 用途 | 选择器 / 接口 | 本地使用处 |
 | --- | --- | --- |
+| 原生「添加模型」按钮 | `[data-testid="model-provider-add-model-button"]` | `zcode-model-puller.js` 注入锚点 |
+| 供应商表单 | `[data-testid="model-provider-base-url-input"]` | 文字兜底只在表单可见时运行 |
 | 会话 pane / 找 store 的锚点 | `[data-session-id]` | `zcode-optimize-core.js` |
 | 时间线滚动容器 | `[data-v4-timeline-scroll="true"]` | 滚动期关遮罩 |
 | 消息层（遮罩） | `[data-v4-timeline-message-layer="true"]` | 滚动期关遮罩 |

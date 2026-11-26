@@ -9,8 +9,15 @@
   <img src="./assets/model-list-and-button.png" alt="模型列表与自动拉取按钮" width="80%" />
 </p>
 
-> 模型拉取部分来自 ZCode Model Puller 的 Windows 精简版；卡顿缓解机制参考自
-> [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)（MIT），本地为自研实现，不 vendor 上游代码。
+> **个人项目，可能缺乏维护。** 这是一个 Windows 下的个人整合版，把模型拉取和长会话卡顿缓解放进同一次注入。
+> 本项目不保证长期跟进上游更新，Issue / PR 可能很慢。
+>
+> 如果你只需要其中一项，建议优先使用仍在维护的上游：
+> - 模型拉取：[HHQ-666/zcode-model-puller](https://github.com/HHQ-666/zcode-model-puller)
+> - 卡顿缓解：[ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)
+>
+> 模型拉取部分源自 ZCode Model Puller 的 Windows 精简版；卡顿缓解参考了 zcode-lagfix（MIT），
+> 本地为自研实现，不 vendor 上游代码。
 
 ## 功能
 
@@ -33,6 +40,10 @@
 | 滚动期关遮罩 | 时间线滚动时临时去掉消息层上下渐隐，停滚 180ms 后恢复 | 滚动时照常维护遮罩 |
 
 不读写会话正文、不写文件、不联网、不开 CDP、不新增主进程 IPC。往上滚加载历史不受影响（走 `loadOlder` 单页加载，不拦）。
+
+## 范围与取舍
+
+这是个人使用的精简整合版：只做模型拉取 + 三项卡顿缓解，不做角标、设置面板、日志泵、报告、检查更新、值守进程和实验性缓解。完整对照见 [`UPSTREAM.md`](UPSTREAM.md)。
 
 ## 环境要求
 
@@ -81,6 +92,7 @@ __zcodeOptimizeOn()                          // 恢复默认全开
 ```
 
 - 关闭/开启会写入 localStorage，其它窗口通过 `storage` 事件同步。
+- `attached` 表示是否找到会话 store；只开滚动遮罩时它会是 `false`，此时看 `scrollMask.attached`。
 - 设置键：`zcode-optimize.settings.v1`；`throttleMs` 可调 30–1000。
 - 普通用户不需要打开 DevTools：`python run.py --restore` 是最终兜底。
 - ZCode 升级导致锚点变化时，`status()` 会显示 `missedReason`，不会报错，也不影响模型拉取。
@@ -123,8 +135,7 @@ zcode-optimize/
 │   ├── test_core.py            # 注入与纯函数测试
 │   └── optimize_core_smoke.mjs # 核心纯逻辑冒烟
 ├── tools/check_upstream.py     # 只读检查上游更新
-├── UPSTREAM.md                 # 上游台账与宿主契约
-└── PLAN.md                     # 两阶段计划
+└── UPSTREAM.md                 # 上游台账与宿主契约
 ```
 
 ## 上游追踪
@@ -140,6 +151,12 @@ zcode-optimize/
 - 仅支持 Windows；macOS 请使用上游版本。
 - 供应商配置路径：`%USERPROFILE%\.zcode\v2\provider_config.json`。
 - 卡顿缓解依赖 ZCode 内部 DOM 与 store 结构，大版本改版可能需要适配；找不到宿主时只停用优化，不影响客户端本身。
+
+## 致谢
+
+- [HHQ-666/zcode-model-puller](https://github.com/HHQ-666/zcode-model-puller)：模型拉取功能的来源。
+- [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)：合并刷新、大历史保护、滚动期关遮罩的参考实现；本仓库只吸收机制，不复制其代码。
+- 两个上游均为 MIT License，本仓库同样以 MIT 发布。
 
 ## License
 
