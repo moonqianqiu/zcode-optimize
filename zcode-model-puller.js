@@ -1065,10 +1065,45 @@
     }
   }
 
+  // ZCode 3.18.x 的真实 testid；文字扫描只作为上游改版后的最后兜底。
+  const NATIVE_ADD_MODEL_SELECTOR = '[data-testid="model-provider-add-model-button"]';
+  const SETTINGS_FORM_SELECTOR = '[data-testid="model-provider-base-url-input"]';
+
+  // 主页面没有原生按钮；文字兜底只在供应商表单可见时运行，最多每 5 秒一次。
+  let lastFallbackScanAt = -Infinity;
+  const FALLBACK_SCAN_MS = 5000;
+
+  // 官方该行是 space-between，按钮会被顶到两端；用自动外边距把两个按钮收拢到右侧
+  function styleButtonRow(parent, addModelBtn) {
+    parent.style.display = "flex";
+    parent.style.alignItems = "center";
+    parent.style.gap = "8px";
+    parent.style.flexWrap = "wrap";
+    addModelBtn.style.marginLeft = "auto";
+  }
+
   // 注入与官方「添加模型」并排的按钮
   function checkAndInject() {
-    let addModelBtn = document.querySelector('[data-testid="Goe"]');
+    let addModelBtn = document.querySelector(NATIVE_ADD_MODEL_SELECTOR);
+
+    // 已注入且还在文档里：只同步样式，不再找原生按钮；React 重挂后按钮会断开，自然落到下面重建。
+    const injected = document.getElementById("zcode-auto-pull-models-btn");
+    if (injected && injected.isConnected) {
+      if (!addModelBtn) return;
+      if (addModelBtn.parentElement === injected.parentElement) {
+        styleButtonRow(addModelBtn.parentElement, addModelBtn);
+        syncButtonMetrics(injected, addModelBtn);
+        return;
+      }
+      injected.remove();
+    }
+
     if (!addModelBtn) {
+      // 主页面没有供应商表单：不做全量扫描。
+      if (!document.querySelector(SETTINGS_FORM_SELECTOR)) return;
+      const now = performance.now();
+      if (now - lastFallbackScanAt < FALLBACK_SCAN_MS) return;
+      lastFallbackScanAt = now;
       const btns = Array.from(document.querySelectorAll("button"));
       addModelBtn = btns.find(
         (b) => b.textContent.includes("添加模型") && b.getAttribute("id") !== "zcode-auto-pull-models-btn"
@@ -1080,12 +1115,7 @@
     const parent = addModelBtn.parentElement;
     if (!parent) return;
 
-    // 官方该行是 space-between，按钮会被顶到两端；用自动外边距把两个按钮收拢到右侧
-    parent.style.display = "flex";
-    parent.style.alignItems = "center";
-    parent.style.gap = "8px";
-    parent.style.flexWrap = "wrap";
-    addModelBtn.style.marginLeft = "auto";
+    styleButtonRow(parent, addModelBtn);
 
     const existing = parent.querySelector("#zcode-auto-pull-models-btn");
     if (existing) {
