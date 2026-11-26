@@ -1,5 +1,6 @@
 @echo off
 chcp 65001 >nul
+title ZCode Optimize
 setlocal
 cd /d "%~dp0"
 

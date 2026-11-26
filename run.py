@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ZCode「⚡️ 自动拉取模型」按钮 - Windows 注入工具入口
+ZCode Optimize - Windows 注入工具入口
 
 用法：
-  python run.py --inject    # 注入按钮
+  python run.py --inject    # 注入模型拉取按钮 + 卡顿缓解
   python run.py --restore   # 还原 ZCode 原版
   python run.py             # 交互菜单
 """
@@ -24,9 +24,9 @@ def main():
 
     while True:
         print("\n" + "=" * 50)
-        print("  🛠️  ZCode 自动拉取模型按钮 - 注入工具")
+        print("  🛠️  ZCode Optimize - Windows 注入工具")
         print("=" * 50)
-        print("  [1] 注入「⚡️ 自动拉取模型」按钮")
+        print("  [1] 注入模型拉取按钮 + 卡顿缓解")
         print("  [2] 还原 ZCode 原版")
         print("  [q] 退出")
         print("=" * 50)

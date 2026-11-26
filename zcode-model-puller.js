@@ -1,5 +1,5 @@
 /**
- * ZCode 自定义模型供应商 - 自动拉取模型列表插件 (开源旗舰版)
+ * ZCode Optimize - 自定义模型供应商自动拉取模型列表
  * 1. 极致现代视觉：精致高级渐变质感按钮（自适应深浅主题、悬停微光与物理动效）
  * 2. 100% 精准识别：配置中已有的模型禁止重复勾选，新模型默认不勾选
  * 3. 自动配置：用 /models 返回的元数据填充上下文窗口、思考档位、模态与工具能力
@@ -11,7 +11,7 @@
   if (window.__ZCODE_MODEL_PULLER_LOADED_PRO__) return;
   window.__ZCODE_MODEL_PULLER_LOADED_PRO__ = true;
 
-  console.log("[ZCode-Model-Puller] 开源旗舰版插件已装载");
+  console.log("[ZCode Optimize] 模型拉取插件已装载");
 
   // 样式系统
   const style = document.createElement("style");
@@ -574,11 +574,11 @@
       storedApiKey = ((rule?.config?.access?.apiKey) || "").trim();
       storedBaseUrl = ((rule?.config?.api?.baseUrl) || "").trim();
     } catch (e) {
-      console.warn("[ZCode-Model-Puller] 读取已保存的供应商凭据失败:", e);
+      console.warn("[ZCode Optimize] 读取已保存的供应商凭据失败:", e);
     }
     if (!apiKey) apiKey = storedApiKey;
     if (!baseUrl) baseUrl = storedBaseUrl;
-    console.log("[ZCode-Model-Puller] 凭据解析结果:", {
+    console.log("[ZCode Optimize] 凭据解析结果:", {
       baseUrl,
       fromForm: !!form.apiKey,
       fallbackToStored: !form.apiKey && !!storedApiKey,
@@ -596,9 +596,9 @@
         for (const id of getExistingModelIds(rule)) configIds.add(id);
       }
     } catch (e) {
-      console.warn("[ZCode-Model-Puller] 读取配置模型列表失败:", e);
+      console.warn("[ZCode Optimize] 读取配置模型列表失败:", e);
     }
-    console.log("[ZCode-Model-Puller] 配置中已有模型:", Array.from(configIds));
+    console.log("[ZCode Optimize] 配置中已有模型:", Array.from(configIds));
     return configIds;
   }
 
@@ -675,7 +675,7 @@
    * 直接联动页面上部的原生刷新按钮与左侧导航，促使 React 立即重新加载模型
    */
   function triggerZCodeUIRefresh() {
-    console.log("[ZCode-Model-Puller] 触发原生自动刷新...");
+    console.log("[ZCode Optimize] 触发原生自动刷新...");
 
     // 1. 优先点击页面右上方的官方原生刷新按钮
     // 特征：位于“管理自定义模型供应商...”文案同一横向容器右侧
@@ -686,7 +686,7 @@
     if (descParagraph && descParagraph.parentElement) {
       const btn = descParagraph.parentElement.querySelector("button");
       if (btn) {
-        console.log("[ZCode-Model-Puller] 点击官方主刷新按钮");
+        console.log("[ZCode Optimize] 点击官方主刷新按钮");
         btn.click();
         refreshClicked = true;
       }
@@ -920,7 +920,7 @@
       const top = listContainer.scrollTop;
       overlay.remove();
       openModelSelectModal(models, baseUrl, apiKey, meta, nextMode, kw, top).catch((err) => {
-        console.error("[ZCode-Model-Puller] 切换模式失败:", err);
+        console.error("[ZCode Optimize] 切换模式失败:", err);
         showToast(`❌ 切换模式失败: ${err.message}`);
       });
     };
@@ -1032,7 +1032,7 @@
         closeModal();
         setTimeout(() => triggerZCodeUIRefresh(), 120);
       } catch (err) {
-        console.error("[ZCode-Model-Puller] 保存失败:", err);
+        console.error("[ZCode Optimize] 保存失败:", err);
         showToast(`❌ 保存出错: ${err.message}`);
         saving = false;
         confirmBtn.disabled = false;
@@ -1163,7 +1163,7 @@
         if (api?.fetchModelsFromUrl) {
           result = await api.fetchModelsFromUrl(baseUrl, apiKey);
           if (!result?.success && storedApiKey && storedApiKey !== apiKey) {
-            console.log("[ZCode-Model-Puller] 首次拉取失败，改用配置中已保存的 Key 重试");
+            console.log("[ZCode Optimize] 首次拉取失败，改用配置中已保存的 Key 重试");
             result = await api.fetchModelsFromUrl(baseUrl, storedApiKey);
           }
         } else {
