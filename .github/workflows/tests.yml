@@ -21,3 +21,5 @@ jobs:
       - run: python -m pip install pytest
       - run: python -m pytest -q
       - run: node --check zcode-model-puller.js
+      - run: node --check zcode-optimize-core.js
+      - run: node tests/optimize_core_smoke.mjs
