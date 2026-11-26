@@ -123,9 +123,10 @@
     } catch (e) {}
   }
 
-  function enabled() {
-    return !state.dead
-      && (state.settings.throttleOn || state.settings.bigSessionOn || state.settings.scrollMaskOn);
+  // 只有合并刷新和大历史保护需要 tick 去发现并包装 store；
+  // 滚动遮罩由 document 上的 scroll 事件驱动，不需要看门狗。
+  function needsWatchdog() {
+    return !state.dead && (state.settings.throttleOn || state.settings.bigSessionOn);
   }
 
   function logOnce(tag, err) {
@@ -449,10 +450,10 @@
     return installWrapper(state.throttle, target, "subscribe", "__zoptThrottle", makeThrottledSubscribe);
   }
 
+  // flushers 由订阅自身在 unsubscribe 时移除；这里只 flush/drop，不清空。
+  // 清空会让旧订阅的 ctl 失联，再次关闭时它挂起的 trailing 就没人处理了。
   function releaseThrottle(flush) {
-    const list = Array.from(state.flushers);
-    state.flushers.clear();
-    for (const ctl of list) {
+    for (const ctl of Array.from(state.flushers)) {
       try {
         if (flush) ctl.flush();
         else ctl.drop();
@@ -498,6 +499,9 @@
   function makeGuardedLoadAll(orig) {
     return function () {
       try {
+        const st = this && this.state;
+        // 保留宿主语义：进行中的补拉/已关闭的 store 原样放行（宿主会返回 stale）。
+        if (!st || this.closed || st.loadingOlder) return orig.apply(this, arguments);
         if (state.settings.bigSessionOn && !state.dead && !shareActiveNow()) {
           const info = readRows(this);
           if (info && decideBigSession(info.total, info.loaded, true, false)) {
@@ -540,7 +544,7 @@
   }
 
   function tick() {
-    if (state.dead || !enabled()) return;
+    if (state.dead || !needsWatchdog()) return;
     try {
       state.ticks++;
       const anchor = findAnchor();
@@ -605,6 +609,7 @@
       stopTick();
       return;
     }
+    const wasStopped = !state.timer;
     if (state.settings.scrollMaskOn) {
       ensureStyle();
       attachScroll();
@@ -615,8 +620,18 @@
     }
     if (!state.settings.throttleOn) releaseThrottle(true);
     if (!state.settings.bigSessionOn) releaseBigGuard();
-    if (enabled()) startTick();
-    else stopTick();
+    if (needsWatchdog()) {
+      // 从停用状态重新开启时丢掉旧 store，避免另一个窗口改设置后沿用过期实例。
+      if (wasStopped) {
+        state.store = null;
+        state.anchor = null;
+        state.sid = "";
+        state.ticks = 0;
+      }
+      startTick();
+    } else {
+      stopTick();
+    }
   }
 
   // ------------------------------------------------------------------

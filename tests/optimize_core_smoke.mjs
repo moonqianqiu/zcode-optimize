@@ -147,6 +147,19 @@ const resumed = await store.loadAllOlder();
 assert.equal(resumed.status, "ok");
 assert.equal(calls.originalLoadAll, 2);
 
+// off -> on -> off：旧订阅仍持有旧 wrapped，第二次关闭也必须能 flush 它挂起的 trailing。
+win.__zcodeOptimizeOn();
+await sleep(160); // 越过上一次 fire 的合并窗口
+const beforeReenable = calls.listener;
+store._cb();
+assert.equal(calls.listener, beforeReenable + 1, "existing subscription fires immediately after re-enable");
+store._cb();
+assert.equal(calls.listener, beforeReenable + 1, "second call is merged into a pending trailing");
+win.__zcodeOptimizeOff();
+assert.equal(calls.listener, beforeReenable + 2, "pending from existing subscription flushed on second off");
+await sleep(200);
+assert.equal(calls.listener, beforeReenable + 2, "no late trailing from existing subscription after second off");
+
 unsubscribe();
 
 console.log("optimize core smoke ok");
