@@ -16,8 +16,8 @@
 > - 模型拉取：[HHQ-666/zcode-model-puller](https://github.com/HHQ-666/zcode-model-puller)
 > - 卡顿缓解：[ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)
 >
-> 模型拉取部分源自 ZCode Model Puller 的 Windows 精简版；卡顿缓解参考了 zcode-lagfix（MIT），
-> 本地为自研实现，不 vendor 上游代码。
+> 模型拉取部分源自 ZCode Model Puller （MIT）；卡顿缓解参考了 zcode-lagfix（MIT），
+> 本地为独立精简实现，不 vendor 上游代码。
 
 ## 功能
 
@@ -155,7 +155,7 @@ zcode-optimize/
 ## 致谢
 
 - [HHQ-666/zcode-model-puller](https://github.com/HHQ-666/zcode-model-puller)：模型拉取功能的来源。
-- [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)：合并刷新、大历史保护、滚动期关遮罩的参考实现；本仓库只吸收机制，不复制其代码。
+- [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)：合并刷新、大历史保护、滚动期关遮罩的参考实现。
 - 两个上游均为 MIT License，本仓库同样以 MIT 发布。
 
 ## License
