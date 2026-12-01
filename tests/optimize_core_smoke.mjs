@@ -18,7 +18,7 @@ assert.equal(t.clampInt(5000, 30, 1000, 120), 1000);
 assert.equal(t.clampInt("abc", 30, 1000, 120), 120);
 assert.equal(t.clampInt("250", 30, 1000, 120), 250);
 
-const defaults = { throttleOn: true, throttleMs: 120, bigSessionOn: true, scrollMaskOn: true };
+const defaults = { throttleOn: true, throttleMs: 120, bigSessionOn: true };
 assert.deepEqual(t.mergeSettings(null), defaults);
 assert.deepEqual(
   t.mergeSettings({ throttleOn: false, throttleMs: 9999 }),
@@ -76,8 +76,14 @@ const doc = {
   createElement: () => ({ style: {}, textContent: "", remove() {} }),
   querySelectorAll: (sel) => (sel === "[data-session-id]" ? [anchor] : []),
   querySelector: () => null,
-  addEventListener(type, fn) { if (type === "scroll") this._scroll = fn; },
-  removeEventListener(type) { if (type === "scroll") this._scroll = null; },
+  addEventListener(type, fn) {
+    if (type === "scroll") this._scroll = fn;
+    else if (type === "click") this._click = fn;
+  },
+  removeEventListener(type) {
+    if (type === "scroll") this._scroll = null;
+    else if (type === "click") this._click = null;
+  },
 };
 const win = {
   localStorage: {
@@ -117,12 +123,6 @@ assert.equal(blocked.status, "not-enough-queries");
 assert.equal(blocked.directoryRevision, 7);
 assert.equal(calls.originalLoadAll, 0, "original loadAllOlder not called");
 
-// 滚动：属性出现，停滚后消失
-doc._scroll({ target: { matches: (sel) => sel === '[data-v4-timeline-scroll="true"]' } });
-assert.equal(root.attrs["data-zopt-scroll"], "1");
-await sleep(240);
-assert.equal(root.attrs["data-zopt-scroll"], undefined);
-
 // 关闭时有挂起通知：flush 一次；关闭后不应再有迟到的 trailing
 store._cb();
 store._cb();
@@ -161,5 +161,25 @@ await sleep(200);
 assert.equal(calls.listener, beforeReenable + 2, "no late trailing from existing subscription after second off");
 
 unsubscribe();
+
+// ------------------------------------------------------------------
+// 3. 分享点击宽限：点分享触发按钮后，大历史会话不再拦截 loadAllOlder
+// ------------------------------------------------------------------
+win.__zcodeOptimizeOn();
+await sleep(10);
+assert.ok(doc._click, "share-intent click listener attached when bigSessionOn");
+const beforeShare = calls.originalLoadAll;
+doc._click({ target: { closest: (sel) => sel.indexOf("conversation-share-trigger") !== -1 } });
+const shared = await store.loadAllOlder();
+assert.equal(shared.status, "ok", "share grace lets loadAllOlder through");
+assert.equal(calls.originalLoadAll, beforeShare + 1, "original loadAllOlder called during share grace");
+// 宽限过期后又恢复拦截
+doc._click({ target: { closest: () => false } });
+win.__zcodeOptimizeOff();
+win.__zcodeOptimizeOn();
+await sleep(10);
+const blockedAgain = await store.loadAllOlder();
+assert.equal(blockedAgain.status, "not-enough-queries", "guard blocks again outside share grace");
+win.__zcodeOptimizeOff();
 
 console.log("optimize core smoke ok");

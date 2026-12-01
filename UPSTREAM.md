@@ -16,7 +16,7 @@
 | 本地 | 来源 / 参考 | 说明 |
 | --- | --- | --- |
 | `zcode-model-puller.js` | model-puller 上游 | 已大幅改写为 Windows 精简版 + 双模式弹窗；只吸收适配性修复 |
-| `zcode-optimize-core.js` | lagfix 的 O2 / O6 / O7 | 自研重写：合并刷新、大历史保护、滚动期关遮罩 |
+| `zcode-optimize-core.js` | lagfix 的 O2 / O6 | 自研重写：合并刷新、大历史保护 |
 | `inject_tool.py` | 自研 | 不含上游的 macOS watchdog、CLI 同步、主进程采集泵 |
 
 ## 吸收范围与取舍
@@ -28,8 +28,7 @@
 | 上游机制 | 本地实现 |
 | --- | --- |
 | O2 合并投影通知 | 120ms trailing，按 store 实例计时 |
-| O6 大历史保护 | `totalCount >= 800` 且只加载尾部时拦截 `loadAllOlder` |
-| 滚动期关遮罩 | 滚动时移除消息层 `mask-image`，停滚 180ms 恢复 |
+| O6 大历史保护 | `totalCount >= 800` 且只加载尾部时拦截 `loadAllOlder`；分享触发按钮点击后给 15s 宽限（`shareIntentUntil`） |
 
 ### 明确不吸收
 
@@ -40,6 +39,7 @@
 | 检查更新 / 重启 ZCode / 值守进程 | 运维功能，与完全退出后注入的流程冲突 |
 | 多会话 / 定时器 / 切换归因 | 只服务报告，没有消费者 |
 | `content-visibility` | 侵入宿主测高，风险大于收益 |
+| 滚动期关遮罩 | 4.1.2 宿主已不再给消息层设 `mask-image`（运行期 `getComputedStyle` 全为 none），本项已失效并移除，避免留一个常驻 scroll 监听做无用功 |
 | 翻页降频 / 侧栏开合 / 回前台 / 面板常开 | 触发判定脆弱或证据不足 |
 | pending + monitor 收尾 | 本工具要求在 ZCode 完全退出后注入，无需异步收尾 |
 
@@ -56,13 +56,12 @@
 | 原生「添加模型」按钮 | `[data-testid="model-provider-add-model-button"]` | `zcode-model-puller.js` 注入锚点 |
 | 供应商表单 | `[data-testid="model-provider-base-url-input"]` | 文字兜底只在表单可见时运行 |
 | 会话 pane / 找 store 的锚点 | `[data-session-id]` | `zcode-optimize-core.js` |
-| 时间线滚动容器 | `[data-v4-timeline-scroll="true"]` | 滚动期关遮罩 |
-| 消息层（遮罩） | `[data-v4-timeline-message-layer="true"]` | 滚动期关遮罩 |
-| 分享流程 | `[data-testid="conversation-share-*"]` | 大历史保护放行 |
+| 分享流程 | `[data-testid="conversation-share-*"]` | 大历史保护放行（DOM 在场即放行） |
+| 分享触发按钮 | `[data-testid="conversation-share-trigger"]` | 点击后开 15s 宽限，覆盖“点击→分享层挂载”之间先触发的补拉 |
 | React fiber | `__reactFiber$` / `__reactInternalInstance$` | 从锚点找 store |
 | store 识别 | `subscribe` + `getSnapshot` / `getState` | 从 fiber 搜索 |
 | 大历史判定 | `state.snapshot.rows.totalCount` / `.window` | 大历史保护 |
-| 补拉终态 | `status: "not-enough-queries"`、`logEpoch`、`directoryRevision` | 大历史保护返回形状 |
+| 补拉终态 | `status: "not-enough-queries" \| "hydrated" \| "stale" \| "retryable-failure"`、`logEpoch`、`directoryRevision` | 大历史保护返回形状（`retryable-failure` 为 4.1.2 新增；只有 `v4-turn-navigator` 消费这组状态，`not-enough-queries` 视作终态停止补拉） |
 
 ## 吸收记录
 
@@ -70,6 +69,7 @@
 | --- | --- | --- | --- | --- |
 | 2026-11-26 | lagfix | `0.4.5` / `520b224` | 建立基线；提取合并刷新、大历史保护、滚动期关遮罩 | 新建 `zcode-optimize-core.js` |
 | 2026-11-26 | model-puller | `f221eb9` | 建立基线 | 无 |
+| 2026-12-01 | 宿主 ZCode | `4.1.2`（旧备份 4.0.0） | 核对全部宿主契约仍存在；确认 `loadAllOlder` 的真实后台调用方是 `v4-turn-navigator`（`Kvt` 门控，`not-enough-queries` 视作终态），分享走 `shareIntentUntil` 宽限；`loadAllOlder` 返回新增 `retryable-failure`；运行期确认宿主已不再给消息层设 `mask-image` | 补 `shareIntentUntil` 点击宽限（`conversation-share-trigger`，15s）；移除已失效的滚动期关遮罩；更新本台账 |
 
 ## 检查方法
 

@@ -1,14 +1,13 @@
 /**
  * zcode-optimize core：长会话卡顿缓解（渲染端，零 UI）
  *
- * 三项机制，全部可单独关闭：
+ * 两项机制，全部可单独关闭：
  *  1. 合并刷新：把宿主短时间内的连续投影通知合并成一次 trailing 调用。
  *  2. 大历史保护：超大历史会话里拦住 loadAllOlder 的一次性全量补拉。
- *  3. 滚动期关遮罩：时间线滚动时临时去掉消息层上下渐隐。
  *
  * 约束：
  *  - 不写文件、不联网、不读会话正文、不新增主进程/preload IPC。
- *  - 只改通知时机、一个方法的返回值、一个临时属性。
+ *  - 只改通知时机、一个方法的返回值。
  *  - 找不到宿主就静默不启用，绝不影响模型拉取按钮。
  *
  * 控制台：
@@ -23,26 +22,25 @@
     throttleOn: true,
     throttleMs: 120,
     bigSessionOn: true,
-    scrollMaskOn: true,
   };
   const BIG_ROWS_GUARD = 800;
-  const SCROLL_IDLE_MS = 180;
   const TICK_MS = 2000;
   const REDISCOVER_EVERY = 5;
   const MAX_ERRORS = 5;
 
   const SETTINGS_KEY = "zcode-optimize.settings.v1";
-  const STYLE_ID = "zcode-optimize-style";
   const SID_ATTR = "data-session-id";
   const ANCHOR_SEL = "[data-session-id]";
-  const SCROLL_SEL = '[data-v4-timeline-scroll="true"]';
-  const SCROLL_ATTR = "data-zopt-scroll";
   const SHARE_SEL = [
     '[data-testid="conversation-share-popover"]',
     '[data-testid="conversation-share-selection-dock"]',
     '[data-testid="conversation-share-confirmation-dock"]',
     '[data-testid="conversation-share-permission-picker"]',
   ].join(",");
+  // 只靠上面的 DOM 标记会漏判：点击分享按钮到分享层挂载之间可能先触发 loadAllOlder。
+  // 命中分享触发按钮后给一段宽限，宽限内一律放行（对齐上游 lagfix 的 shareIntentUntil）。
+  const SHARE_TRIGGER_SEL = '[data-testid="conversation-share-trigger"]';
+  const SHARE_INTENT_MS = 15000;
   const STORE_HINTS = [
     "store", "lease", "binding", "projectionStore", "conversationStore", "bundle", "value",
   ];
@@ -62,7 +60,6 @@
     if (!raw || typeof raw !== "object") return out;
     if (typeof raw.throttleOn === "boolean") out.throttleOn = raw.throttleOn;
     if (typeof raw.bigSessionOn === "boolean") out.bigSessionOn = raw.bigSessionOn;
-    if (typeof raw.scrollMaskOn === "boolean") out.scrollMaskOn = raw.scrollMaskOn;
     out.throttleMs = clampInt(raw.throttleMs, 30, 1000, DEFAULTS.throttleMs);
     return out;
   }
@@ -104,9 +101,8 @@
     bigGuard: { applied: false, target: null },
     blockedStore: null,
     flushers: new Set(),
-    scrollAttached: false,
-    scrollTimer: null,
-    scrollDeadline: 0,
+    shareIntentUntil: 0,
+    shareIntentAttached: false,
   };
 
   function loadSettings() {
@@ -123,8 +119,7 @@
     } catch (e) {}
   }
 
-  // 只有合并刷新和大历史保护需要 tick 去发现并包装 store；
-  // 滚动遮罩由 document 上的 scroll 事件驱动，不需要看门狗。
+  // 只有合并刷新和大历史保护需要 tick 去发现并包装 store。
   function needsWatchdog() {
     return !state.dead && (state.settings.throttleOn || state.settings.bigSessionOn);
   }
@@ -133,85 +128,6 @@
     if (state.loggedErr) return;
     state.loggedErr = true;
     try { console.error("[zcode-optimize] " + tag + ":", err); } catch (e) {}
-  }
-
-  // ------------------------------------------------------------------
-  // 样式与滚动遮罩
-  // ------------------------------------------------------------------
-
-  function ensureStyle() {
-    try {
-      if (document.getElementById(STYLE_ID)) return;
-      const style = document.createElement("style");
-      style.id = STYLE_ID;
-      style.textContent =
-        "[" + SCROLL_ATTR + '="1"] [data-v4-timeline-message-layer="true"]{'
-        + "-webkit-mask-image:none !important;mask-image:none !important}";
-      (document.head || document.documentElement).appendChild(style);
-    } catch (e) {}
-  }
-
-  function removeStyle() {
-    try {
-      const el = document.getElementById(STYLE_ID);
-      if (el) el.remove();
-    } catch (e) {}
-  }
-
-  function setScrollMaskActive(active) {
-    try {
-      const root = document.documentElement;
-      if (!root) return;
-      if (active && state.settings.scrollMaskOn && !state.dead) {
-        if (root.getAttribute(SCROLL_ATTR) !== "1") root.setAttribute(SCROLL_ATTR, "1");
-        state.scrollDeadline = performance.now() + SCROLL_IDLE_MS;
-        if (!state.scrollTimer) {
-          state.scrollTimer = window.setTimeout(checkScrollIdle, SCROLL_IDLE_MS);
-        }
-      } else {
-        if (state.scrollTimer) {
-          window.clearTimeout(state.scrollTimer);
-          state.scrollTimer = null;
-        }
-        state.scrollDeadline = 0;
-        root.removeAttribute(SCROLL_ATTR);
-      }
-    } catch (e) {}
-  }
-
-  function checkScrollIdle() {
-    state.scrollTimer = null;
-    try {
-      const left = state.scrollDeadline - performance.now();
-      if (left > 0 && state.settings.scrollMaskOn && !state.dead) {
-        state.scrollTimer = window.setTimeout(checkScrollIdle, Math.ceil(left));
-        return;
-      }
-      state.scrollDeadline = 0;
-      document.documentElement.removeAttribute(SCROLL_ATTR);
-    } catch (e) {}
-  }
-
-  function onScroll(ev) {
-    try {
-      if (!state.settings.scrollMaskOn || state.dead) return;
-      const el = ev && ev.target;
-      if (!el || typeof el.matches !== "function") return;
-      if (!el.matches(SCROLL_SEL)) return;
-      setScrollMaskActive(true);
-    } catch (e) {}
-  }
-
-  function attachScroll() {
-    if (state.scrollAttached) return;
-    document.addEventListener("scroll", onScroll, true);
-    state.scrollAttached = true;
-  }
-
-  function detachScroll() {
-    if (!state.scrollAttached) return;
-    document.removeEventListener("scroll", onScroll, true);
-    state.scrollAttached = false;
   }
 
   // ------------------------------------------------------------------
@@ -468,10 +384,35 @@
 
   function shareActiveNow() {
     try {
+      if (Date.now() < state.shareIntentUntil) return true;
       return !!document.querySelector(SHARE_SEL);
     } catch (e) {
       return false;
     }
+  }
+
+  // 点分享按钮后就开宽限窗：分享层可能还没挂载，但 loadAllOlder 已经先被触发。
+  function onShareIntentClick(ev) {
+    try {
+      if (state.dead || !state.settings.bigSessionOn) return;
+      const t = ev && ev.target;
+      if (t && typeof t.closest === "function" && t.closest(SHARE_TRIGGER_SEL)) {
+        state.shareIntentUntil = Date.now() + SHARE_INTENT_MS;
+      }
+    } catch (e) {}
+  }
+
+  function attachShareIntent() {
+    if (state.shareIntentAttached) return;
+    document.addEventListener("click", onShareIntentClick, true);
+    state.shareIntentAttached = true;
+  }
+
+  function detachShareIntent() {
+    if (!state.shareIntentAttached) return;
+    document.removeEventListener("click", onShareIntentClick, true);
+    state.shareIntentAttached = false;
+    state.shareIntentUntil = 0;
   }
 
   function readRows(store) {
@@ -585,8 +526,7 @@
     state.missedReason = reason;
     releaseThrottle();
     releaseBigGuard();
-    setScrollMaskActive(false);
-    detachScroll();
+    detachShareIntent();
     stopTick();
   }
 
@@ -610,16 +550,10 @@
       return;
     }
     const wasStopped = !state.timer;
-    if (state.settings.scrollMaskOn) {
-      ensureStyle();
-      attachScroll();
-    } else {
-      setScrollMaskActive(false);
-      detachScroll();
-      removeStyle();
-    }
     if (!state.settings.throttleOn) releaseThrottle(true);
     if (!state.settings.bigSessionOn) releaseBigGuard();
+    if (state.settings.bigSessionOn) attachShareIntent();
+    else detachShareIntent();
     if (needsWatchdog()) {
       // 从停用状态重新开启时丢掉旧 store，避免另一个窗口改设置后沿用过期实例。
       if (wasStopped) {
@@ -639,10 +573,6 @@
   // ------------------------------------------------------------------
 
   function status() {
-    let scrollActive = false;
-    try {
-      scrollActive = document.documentElement.getAttribute(SCROLL_ATTR) === "1";
-    } catch (e) {}
     return {
       attached: !!state.attached,
       storeFound: !!state.store,
@@ -657,7 +587,6 @@
         applied: !!state.bigGuard.applied,
         blocked: state.stats.bigBlocked,
       },
-      scrollMask: { attached: state.scrollAttached, active: scrollActive },
       errors: state.errs,
     };
   }
@@ -669,13 +598,10 @@
     const blocked = state.blockedStore;
     state.settings.throttleOn = false;
     state.settings.bigSessionOn = false;
-    state.settings.scrollMaskOn = false;
     saveSettings();
     releaseThrottle(true);
     releaseBigGuard();
-    setScrollMaskActive(false);
-    detachScroll();
-    removeStyle();
+    detachShareIntent();
     stopTick();
     state.blockedStore = null;
     if (resume && blocked) {

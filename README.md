@@ -3,7 +3,7 @@
 一次 `app.asar` 注入，给 ZCode 增加两件事：
 
 1. **自动拉取模型**：在自定义供应商里点一下按钮，拉取 `/models`、勾选后写回配置并刷新界面。
-2. **长会话卡顿缓解**：合并高频刷新、拦住大历史会话的一次性全量补拉、滚动时临时去掉消息层遮罩。
+2. **长会话卡顿缓解**：合并高频刷新、拦住大历史会话的一次性全量补拉。
 
 <p align="center">
   <img src="./assets/model-list-and-button.png" alt="模型列表与自动拉取按钮" width="80%" />
@@ -36,14 +36,13 @@
 | 机制 | 做什么 | 关闭后 |
 | --- | --- | --- |
 | 合并刷新 | 把 120ms 内的连续投影通知合并成一次 trailing 刷新，流式输出时不再切碎主线程 | 立即恢复 ZCode 原本的刷新频率 |
-| 大历史保护 | 会话超过 800 行且只加载了尾部时，拦住 `loadAllOlder()` 的后台全量补拉 | 恢复原本的一次性全量补拉 |
-| 滚动期关遮罩 | 时间线滚动时临时去掉消息层上下渐隐，停滚 180ms 后恢复 | 滚动时照常维护遮罩 |
+| 大历史保护 | 会话超过 800 行且只加载了尾部时，拦住 `loadAllOlder()` 的后台全量补拉（问题导航的自动补齐） | 恢复原本的一次性全量补拉 |
 
-不读写会话正文、不写文件、不联网、不开 CDP、不新增主进程 IPC。往上滚加载历史不受影响（走 `loadOlder` 单页加载，不拦）。
+不读写会话正文、不写文件、不联网、不开 CDP、不新增主进程 IPC。往上滚加载历史不受影响（走 `loadOlder` 单页加载，不拦）；打开分享会先给 15s 宽限，保证分享能补齐完整目录。
 
 ## 范围与取舍
 
-这是个人使用的精简整合版：只做模型拉取 + 三项卡顿缓解，不做角标、设置面板、日志泵、报告、检查更新、值守进程和实验性缓解。完整对照见 [`UPSTREAM.md`](UPSTREAM.md)。
+这是个人使用的精简整合版：只做模型拉取 + 两项卡顿缓解，不做角标、设置面板、滚动遮罩、日志泵、报告、检查更新、值守进程和实验性缓解。完整对照见 [`UPSTREAM.md`](UPSTREAM.md)。
 
 ## 环境要求
 
@@ -78,8 +77,7 @@ __zcodeOptimizeStatus()
 // { attached: true, storeFound: true,
 //   throttle: { applied: true, hits: 1240, flushes: 311 },
 //   bigGuard: { applied: true, blocked: 1 },
-//   scrollMask: { attached: true, active: false },
-//   settings: { throttleOn: true, throttleMs: 120, bigSessionOn: true, scrollMaskOn: true },
+//   settings: { throttleOn: true, throttleMs: 120, bigSessionOn: true },
 //   missedReason: "" }
 ```
 
@@ -92,7 +90,7 @@ __zcodeOptimizeOn()                          // 恢复默认全开
 ```
 
 - 关闭/开启会写入 localStorage，其它窗口通过 `storage` 事件同步。
-- `attached` 表示是否找到会话 store；只开滚动遮罩时它会是 `false`，此时看 `scrollMask.attached`。
+- `attached` 表示是否找到会话 store（`storeFound` 表示是否成功定位到 store 实例）。
 - 设置键：`zcode-optimize.settings.v1`；`throttleMs` 可调 30–1000。
 - 普通用户不需要打开 DevTools：`python run.py --restore` 是最终兜底。
 - ZCode 升级导致锚点变化时，`status()` 会显示 `missedReason`，不会报错，也不影响模型拉取。
@@ -155,7 +153,7 @@ zcode-optimize/
 ## 致谢
 
 - [HHQ-666/zcode-model-puller](https://github.com/HHQ-666/zcode-model-puller)：模型拉取功能的来源。
-- [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)：合并刷新、大历史保护、滚动期关遮罩的参考实现。
+- [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix)：合并刷新、大历史保护的参考实现。
 - 两个上游均为 MIT License，本仓库同样以 MIT 发布。
 
 ## License
