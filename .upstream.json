@@ -6,8 +6,8 @@
   },
   "zcode-lagfix": {
     "repo": "ck-ys/zcode-lagfix",
-    "ref": "520b224f746583808b5f183ef4b6c990cbea024a",
-    "version": "0.4.5",
-    "checked": "2026-11-26"
+    "ref": "21399fc3463a74ea4cc60c4c8284411c9c3cf49f",
+    "checked": "2026-12-06",
+    "version": "v0.4.6"
   }
 }

@@ -7,7 +7,7 @@
 | 上游 | 用途 | 核对版本 | commit | 日期 |
 | --- | --- | --- | --- | --- |
 | [HHQ-666/zcode-model-puller](https://github.com/HHQ-666/zcode-model-puller) | Windows 精简版的上游 | `f221eb9` | `f221eb9ad2ec6cff5fb3ac642021717650bd858e` | 2026-11-26 |
-| [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix) | 卡顿缓解参考实现 | `0.4.5` | `520b224f746583808b5f183ef4b6c990cbea024a` | 2026-11-26 |
+| [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix) | 卡顿缓解参考实现 | `0.4.6` | `21399fc3463a74ea4cc60c4c8284411c9c3cf49f` | 2026-12-06 |
 
 基线存在 [`.upstream.json`](.upstream.json)。
 
@@ -39,7 +39,7 @@
 | 检查更新 / 重启 ZCode / 值守进程 | 运维功能，与完全退出后注入的流程冲突 |
 | 多会话 / 定时器 / 切换归因 | 只服务报告，没有消费者 |
 | `content-visibility` | 侵入宿主测高，风险大于收益 |
-| 滚动期关遮罩 | 4.1.2 宿主已不再给消息层设 `mask-image`（运行期 `getComputedStyle` 全为 none），本项已失效并移除，避免留一个常驻 scroll 监听做无用功 |
+| 滚动期关遮罩 | 4.1.2 宿主已不再给消息层设 `mask-image`（运行期 `getComputedStyle` 全为 none），本项已失效并移除，避免留一个常驻 scroll 监听做无用功；v0.4.6 上游独立确认同一结论，并改为运行期自检自动停用（不按版本号判断） |
 | 翻页降频 / 侧栏开合 / 回前台 / 面板常开 | 触发判定脆弱或证据不足 |
 | pending + monitor 收尾 | 本工具要求在 ZCode 完全退出后注入，无需异步收尾 |
 
@@ -63,6 +63,8 @@
 | 大历史判定 | `state.snapshot.rows.totalCount` / `.window` | 大历史保护 |
 | 补拉终态 | `status: "not-enough-queries" \| "hydrated" \| "stale" \| "retryable-failure"`、`logEpoch`、`directoryRevision` | 大历史保护返回形状（`retryable-failure` 为 4.1.2 新增；只有 `v4-turn-navigator` 消费这组状态，`not-enough-queries` 视作终态停止补拉） |
 
+> v0.4.6 新增的宿主契约（`data-following` 跟随状态、`[data-task-item-key]` 左栏条目、主进程 `app.getVersion()` 版本）都是只读归因项，本地两项机制不使用；上游在 4.1.2 实机核对既有 17 个挂点仍在。
+
 ## 吸收记录
 
 | 日期 | 上游 | 版本 / commit | 变更 | 本地动作 |
@@ -70,6 +72,7 @@
 | 2026-11-26 | lagfix | `0.4.5` / `520b224` | 建立基线；提取合并刷新、大历史保护、滚动期关遮罩 | 新建 `zcode-optimize-core.js` |
 | 2026-11-26 | model-puller | `f221eb9` | 建立基线 | 无 |
 | 2026-12-01 | 宿主 ZCode | `4.1.2`（旧备份 4.0.0） | 核对全部宿主契约仍存在；确认 `loadAllOlder` 的真实后台调用方是 `v4-turn-navigator`（`Kvt` 门控，`not-enough-queries` 视作终态），分享走 `shareIntentUntil` 宽限；`loadAllOlder` 返回新增 `retryable-failure`；运行期确认宿主已不再给消息层设 `mask-image` | 补 `shareIntentUntil` 点击宽限（`conversation-share-trigger`，15s）；移除已失效的滚动期关遮罩；更新本台账 |
+| 2026-12-06 | lagfix | `0.4.6` / `21399fc` | 遮罩项自检停用（确认消息层无遮罩）、归因可信化（`jump`/`nav`/`self`/`host`，只读）、日志轮转不覆盖、风暴期节流实验（`stormGuardOn`，默认关）；宿主契约补 `data-following` / `[data-task-item-key]` / 主进程版本读取；明确「不加自动补页刹车」且不改 `loadOlder` 触发/页大小/返回值 | 无代码移植：两项机制（合并刷新、大历史保护）未变，新增项均为诊断/日志或依赖长帧观测器的实验，超出精简范围；仅更新台账与基线 |
 
 ## 检查方法
 
