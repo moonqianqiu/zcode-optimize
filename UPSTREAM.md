@@ -64,6 +64,7 @@
 | 补拉终态 | `status: "not-enough-queries" \| "hydrated" \| "stale" \| "retryable-failure"`、`logEpoch`、`directoryRevision` | 大历史保护返回形状（`retryable-failure` 为 4.1.2 新增；只有 `v4-turn-navigator` 消费这组状态，`not-enough-queries` 视作终态停止补拉） |
 
 > v0.4.6 新增的宿主契约（`data-following` 跟随状态、`[data-task-item-key]` 左栏条目、主进程 `app.getVersion()` 版本）都是只读归因项，本地两项机制不使用；上游在 4.1.2 实机核对既有 17 个挂点仍在。
+> 2026-12-07 在 4.2.0 上静态复核：上表挂点均在；`loadAllOlder` 形状不变，调用点仍只有 pane 的 `Ao`（分享补齐与 `v4-turn-navigator` 共用，后者仍把 `not-enough-queries` 当终态）；`index.html` 仍有 `</body>`、无 CSP。
 
 ## 吸收记录
 
