@@ -28,7 +28,6 @@ INJECTION_MARKER = "zcode-model-puller.js"
 IPC_READ = "zcode:puller:read-provider-config"
 IPC_WRITE = "zcode:puller:write-provider-config"
 IPC_FETCH = "zcode:puller:fetch-models-from-url"
-PROVIDER_CONFIG_RELATIVE = [".zcode", "v2", "provider_config.json"]
 
 # Windows 版 app.asar 里必须保持解包的文件：.node 原生模块、.dll、.exe（node-pty 等）。
 # asar CLI 重复传 --unpack 只会保留最后一个，所以必须合并成一个 glob。
@@ -336,6 +335,9 @@ def derive_preload_anchor(content):
 # 被注入的代码片段
 # --------------------------------------------------------------------------
 
+MAIN_PATCH_MARKER = "/*zcode-puller:main*/"
+PRELOAD_PATCH_MARKER = "/*zcode-puller:preload*/"
+
 MAIN_FETCH_TEMPLATE = r"""
 @IPC@.handle("@CHANNEL@",async(e,{baseUrl:u,apiKey:k})=>{try{
 let{default:ht}=await import("node:https"),{default:h}=await import("node:http");
@@ -380,32 +382,139 @@ return{success:!1,error:"未能获取到模型列表（Base URL: "+clean+"，API
 }catch(e){return{success:!1,error:String(e)}}}),
 """
 
+# 主进程补丁整体包在 IIFE 内，不向压缩后的 main 模块泄漏任何顶层变量名。
+# 读写配置复用宿主 4.2.x 的 provider_config.json.lock 目录锁协议，并带 Windows 重命名重试、备份与回读校验。
+MAIN_PATCH_TEMPLATE = r"""
+@MARKER@(()=>{
+const __zpullSleep=ms=>new Promise(r=>setTimeout(r,ms));
+const __zpullLoad=async()=>{
+let{default:fs}=await import("node:fs"),{default:path}=await import("node:path"),{default:os}=await import("node:os"),{createHash}=await import("node:crypto");
+let file=path.join(os.homedir(),".zcode","v2","provider_config.json");
+let hash=s=>createHash("sha1").update(s).digest("hex");
+let readText=()=>fs.readFileSync(file,"utf-8");
+let lock=async()=>{
+let dir=file+".lock",token=process.pid+"-"+Date.now()+"-"+Math.random().toString(36).slice(2),owner=path.join(dir,"owner-"+token+".json"),deadline=Date.now()+4000;
+for(;;){
+try{
+fs.mkdirSync(dir);
+fs.writeFileSync(owner,JSON.stringify({pid:process.pid,createdAt:Date.now(),token})+" ","utf8");
+return()=>{try{fs.unlinkSync(owner)}catch{}try{fs.rmdirSync(dir)}catch{}};
+}catch(e){if(!e||["EEXIST","EPERM","EACCES"].indexOf(e.code)<0)throw e}
+try{
+let owners=fs.readdirSync(dir).filter(n=>n.startsWith("owner-")&&n.endsWith(".json"));
+if(owners.length===0){if(Date.now()-fs.statSync(dir).mtimeMs>200){try{fs.rmdirSync(dir)}catch{}}}
+else{
+let stale=!1;
+for(let n of owners){
+try{
+let o=JSON.parse(fs.readFileSync(path.join(dir,n),"utf8")),age=Date.now()-(Number(o.createdAt)||0);
+if(age>30000)stale=!0;
+else if(Number.isInteger(o.pid)&&o.pid>0){try{process.kill(o.pid,0)}catch(err){if(err&&err.code==="ESRCH")stale=!0}}
+}catch{stale=!0}
+}
+if(stale){for(let n of owners){try{fs.unlinkSync(path.join(dir,n))}catch{}}try{fs.rmdirSync(dir)}catch{}}
+}
+}catch{}
+if(Date.now()>=deadline)throw new Error("等待 ZCode 配置文件锁超时");
+await __zpullSleep(25+Math.floor(Math.random()*50));
+}
+};
+return{fs,file,hash,readText,lock};
+};
+@IPC@.handle("@IPC_READ@",async()=>{try{let{fs,file,hash}=await __zpullLoad(),raw=fs.readFileSync(file,"utf-8");return{success:!0,data:JSON.parse(raw),revision:hash(raw)}}catch(e){return{success:!1,error:String(e)}}}),
+@IPC@.handle("@IPC_WRITE@",async(e,payload)=>{try{
+let data=payload&&typeof payload==="object"&&"data" in payload?payload.data:payload,expected=payload&&typeof payload==="object"&&typeof payload.revision==="string"?payload.revision:"";
+let{fs,file,hash,readText,lock}=await __zpullLoad(),release=await lock();
+try{
+let before=null;try{before=readText()}catch(err){if(!err||err.code!=="ENOENT")throw err}
+let current=before===null?"":hash(before);
+if(expected&&expected!==current)return{success:!1,conflict:!0,revision:current,error:"配置文件已被其它操作修改"};
+let out=JSON.stringify(data,null,2),tmp=file+".puller.tmp";
+try{
+if(before!==null){try{fs.writeFileSync(file+".puller.bak",before,"utf8")}catch{}}
+fs.writeFileSync(tmp,out,"utf8");
+let delays=[50,100,200,400,800,1500],done=!1,last=null;
+for(let i=0;i<=delays.length;i++){try{fs.renameSync(tmp,file);done=!0;break}catch(err){last=err;let code=err&&err.code;if(i>=delays.length||["EPERM","EACCES","EBUSY"].indexOf(code)<0)break;await __zpullSleep(delays[i])}}
+if(!done)throw last||new Error("重命名配置文件失败");
+}catch(err){try{fs.unlinkSync(tmp)}catch{}throw err}
+let after=readText();
+if(after!==out)throw new Error("配置文件写入校验失败");
+return{success:!0,revision:hash(after)};
+}finally{release()}
+}catch(e){return{success:!1,error:String((e&&e.message)||e)}}}),
+@FETCH@
+})(),
+"""
+
 
 def build_main_patch(ipc_var):
-    head = (
-        f'{ipc_var}.handle("{IPC_READ}",async()=>{{try{{let{{default:f}}=await import("node:fs"),'
-        f'{{default:p}}=await import("node:path"),{{default:o}}=await import("node:os"),'
-        f'file=p.join(o.homedir(),{json.dumps(PROVIDER_CONFIG_RELATIVE[0])},'
-        f'{json.dumps(PROVIDER_CONFIG_RELATIVE[1])},{json.dumps(PROVIDER_CONFIG_RELATIVE[2])});'
-        f'return{{success:!0,data:JSON.parse(f.readFileSync(file,"utf-8"))}}}}'
-        f'catch(e){{return{{success:!1,error:String(e)}}}}}}),'
-        f'{ipc_var}.handle("{IPC_WRITE}",async(e,d)=>{{try{{let{{default:f}}=await import("node:fs"),'
-        f'{{default:p}}=await import("node:path"),{{default:o}}=await import("node:os"),'
-        f'file=p.join(o.homedir(),{json.dumps(PROVIDER_CONFIG_RELATIVE[0])},'
-        f'{json.dumps(PROVIDER_CONFIG_RELATIVE[1])},{json.dumps(PROVIDER_CONFIG_RELATIVE[2])}),'
-        f'tmp=file+".puller.tmp";f.writeFileSync(tmp,JSON.stringify(d,null,2),"utf-8");'
-        f'f.renameSync(tmp,file);return{{success:!0}}}}'
-        f'catch(e){{return{{success:!1,error:String(e)}}}}}}),'
+    fetch = (
+        MAIN_FETCH_TEMPLATE
+        .replace("@IPC@", ipc_var)
+        .replace("@CHANNEL@", IPC_FETCH)
+        .strip()
+        .rstrip(",")
     )
-    return head + MAIN_FETCH_TEMPLATE.replace("@IPC@", ipc_var).replace("@CHANNEL@", IPC_FETCH)
+    return (
+        MAIN_PATCH_TEMPLATE
+        .strip()
+        .replace("@MARKER@", MAIN_PATCH_MARKER)
+        .replace("@IPC@", ipc_var)
+        .replace("@IPC_READ@", IPC_READ)
+        .replace("@IPC_WRITE@", IPC_WRITE)
+        .replace("@FETCH@", fetch)
+    )
 
 
 def build_preload_patch(ipc_var):
     return (
-        f'readProviderConfigFile:s(()=>{ipc_var}.ipcRenderer.invoke("{IPC_READ}"),"readProviderConfigFile"),'
-        f'writeProviderConfigFile:s(t=>{ipc_var}.ipcRenderer.invoke("{IPC_WRITE}",t),"writeProviderConfigFile"),'
-        f'fetchModelsFromUrl:s((t,n)=>{ipc_var}.ipcRenderer.invoke("{IPC_FETCH}",{{baseUrl:t,apiKey:n}}),"fetchModelsFromUrl"),'
+        PRELOAD_PATCH_MARKER
+        + f'readProviderConfigFile:s(()=>{ipc_var}.ipcRenderer.invoke("{IPC_READ}"),"readProviderConfigFile"),'
+        + f'writeProviderConfigFile:s((t,n)=>{ipc_var}.ipcRenderer.invoke("{IPC_WRITE}",{{data:t,revision:n}}),"writeProviderConfigFile"),'
+        + f'fetchModelsFromUrl:s((t,n)=>{ipc_var}.ipcRenderer.invoke("{IPC_FETCH}",{{baseUrl:t,apiKey:n}}),"fetchModelsFromUrl"),'
     )
+
+
+PRELOAD_PATCH_RE = re.compile(
+    r'(?:' + re.escape(PRELOAD_PATCH_MARKER) + r')?readProviderConfigFile:s\(.*?"fetchModelsFromUrl"\),',
+    re.S,
+)
+MAIN_LEGACY_PATCH_RE = re.compile(
+    r'[A-Za-z_$][\w$]*\.handle\("' + re.escape(IPC_READ) + r'"'
+)
+
+
+def patch_preload_content(content):
+    """返回 (新内容, ipc_var)。已注入旧版时原地替换本工具的补丁，便于不还原直接升级。"""
+    _, ipc_var, anchor = derive_preload_anchor(content)
+    if not anchor or not ipc_var:
+        raise ValueError('未找到 preload 锚点 contextBridge.exposeInMainWorld("zcode")')
+    patch = build_preload_patch(ipc_var)
+    if "readProviderConfigFile" in content:
+        updated, count = PRELOAD_PATCH_RE.subn(lambda _: patch, content, count=1)
+        if count != 1:
+            raise ValueError("preload 中检测到旧版补丁但无法定位替换范围，请先 --restore 再注入")
+        return updated, ipc_var
+    return content.replace(anchor, anchor + patch, 1), ipc_var
+
+
+def patch_main_content(content):
+    """返回新内容。已注入旧版时原地替换本工具的补丁，便于不还原直接升级。"""
+    ipc_var, anchor = derive_main_anchor(content)
+    if not anchor or not ipc_var:
+        raise ValueError("未找到 main 锚点 SaveMcpToUserDirectory，ZCode 结构可能已变化")
+    patch = build_main_patch(ipc_var)
+    if IPC_READ not in content:
+        return content.replace(anchor, patch + anchor, 1)
+
+    start = content.find(MAIN_PATCH_MARKER)
+    if start < 0:
+        legacy = MAIN_LEGACY_PATCH_RE.search(content)
+        start = legacy.start() if legacy else -1
+    end = content.find(anchor, start) if start >= 0 else -1
+    if start < 0 or end < 0:
+        raise ValueError("main 中检测到旧版补丁但无法定位替换范围，请先 --restore 再注入")
+    return content[:start] + patch + content[end:]
 
 
 # --------------------------------------------------------------------------
@@ -523,33 +632,29 @@ def _install_injection():
         )
     print("  ✅ 已挂载前端脚本（模型拉取 + 卡顿缓解）")
 
-    # 2. preload：扩展 window.zcode
+    # 2. preload：扩展 window.zcode（已注入旧版时替换本工具补丁）
     preload_content = preload_cjs.read_text(encoding="utf-8")
-    if "readProviderConfigFile" not in preload_content:
-        _, ipc_var, anchor = derive_preload_anchor(preload_content)
-        if not anchor:
-            print('❌ 未找到 preload 锚点 contextBridge.exposeInMainWorld("zcode")')
-            return False
-        preload_content = preload_content.replace(
-            anchor, anchor + build_preload_patch(ipc_var), 1
-        )
-        preload_cjs.write_text(preload_content, encoding="utf-8")
-        if not syntax_check(preload_cjs, "preload"):
-            return False
-        print(f"  ✅ 已扩展 window.zcode API（ipcRenderer → {ipc_var}）")
+    try:
+        preload_content, ipc_var = patch_preload_content(preload_content)
+    except ValueError as exc:
+        print(f"❌ {exc}")
+        return False
+    preload_cjs.write_text(preload_content, encoding="utf-8")
+    if not syntax_check(preload_cjs, "preload"):
+        return False
+    print(f"  ✅ 已扩展 window.zcode API（ipcRenderer → {ipc_var}）")
 
-    # 3. main：注册 IPC
+    # 3. main：注册 IPC（已注入旧版时替换本工具补丁）
     main_content = main_js.read_text(encoding="utf-8")
-    if IPC_READ not in main_content:
-        ipc_var, anchor = derive_main_anchor(main_content)
-        if not anchor:
-            print("❌ 未找到 main 锚点 SaveMcpToUserDirectory，ZCode 结构可能已变化")
-            return False
-        main_js.write_text(main_content.replace(anchor, build_main_patch(ipc_var) + anchor, 1),
-                           encoding="utf-8")
-        if not syntax_check(main_js, "main"):
-            return False
-        print(f"  ✅ 已注册主进程 IPC（ipcMain → {ipc_var}）")
+    try:
+        main_content = patch_main_content(main_content)
+    except ValueError as exc:
+        print(f"❌ {exc}")
+        return False
+    main_js.write_text(main_content, encoding="utf-8")
+    if not syntax_check(main_js, "main"):
+        return False
+    print("  ✅ 已注册主进程 IPC（配置读写带文件锁、重试与校验）")
 
     # 4. 重新打包
     print("📦 正在重新打包 app.asar...")

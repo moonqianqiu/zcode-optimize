@@ -13,6 +13,10 @@
 
   console.log("[ZCode Optimize] 模型拉取插件已装载");
 
+  // ZCode 3.18+ 的真实 testid；文字扫描只作为上游改版后的最后兜底。
+  const NATIVE_ADD_MODEL_SELECTOR = '[data-testid="model-provider-add-model-button"]';
+  const SETTINGS_FORM_SELECTOR = '[data-testid="model-provider-base-url-input"]';
+
   // 样式系统
   const style = document.createElement("style");
   style.id = "zcode-model-puller-style-pro";
@@ -430,22 +434,55 @@
   }
 
   // 自定义供应商配置（ZCode 3.12+ 存放于 ~/.zcode/v2/provider_config.json）
-  async function readZCodeConfig() {
+  async function readZCodeConfigRaw() {
     const api = getZCodeApi();
-    if (api?.readProviderConfigFile) {
-      const res = await api.readProviderConfigFile();
-      return res?.data ?? null;
+    if (!api?.readProviderConfigFile) return null;
+    try {
+      return await api.readProviderConfigFile();
+    } catch (e) {
+      return { success: false, error: e?.message || String(e) };
     }
-    return null;
   }
 
-  async function writeZCodeConfig(data) {
+  async function readZCodeConfig() {
+    const res = await readZCodeConfigRaw();
+    return res?.data ?? null;
+  }
+
+  // 主进程在文件锁内写入并校验，返回 { success, conflict, revision, error }
+  async function writeZCodeConfig(data, revision) {
     const api = getZCodeApi();
-    if (api?.writeProviderConfigFile) {
-      const res = await api.writeProviderConfigFile(data);
-      return !!res?.success;
+    if (!api?.writeProviderConfigFile) {
+      return { success: false, error: "当前注入版本缺少配置写入接口，请重新注入插件" };
     }
-    return false;
+    try {
+      const res = await api.writeProviderConfigFile(data, revision);
+      if (res && typeof res === "object") return res;
+      return { success: !!res };
+    } catch (e) {
+      return { success: false, error: e?.message || String(e) };
+    }
+  }
+
+  // 读-改-写同一个配置文件：写入时如发现文件已被 ZCode 修改，就重新读取后重新应用
+  async function commitProviderConfig(apply) {
+    let lastConflict = "";
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const res = await readZCodeConfigRaw();
+      if (!res?.success || !res.data || !res.data.config) {
+        throw new Error(res?.error ? `读取配置失败: ${res.error}` : "未能获取到 ZCode 供应商配置数据");
+      }
+      const outcome = apply(res.data);
+      const written = await writeZCodeConfig(res.data, res.revision);
+      if (written?.success) return outcome;
+      if (written?.conflict) {
+        lastConflict = written.error || "配置文件已被修改";
+        await new Promise((r) => setTimeout(r, 120 * (attempt + 1)));
+        continue;
+      }
+      throw new Error(written?.error ? `写入配置文件失败: ${written.error}` : "写入配置文件失败");
+    }
+    throw new Error(`配置文件正被 ZCode 修改，请稍后重试（${lastConflict || "冲突"}）`);
   }
 
   function normalizeUrl(url) {
@@ -496,13 +533,23 @@
     return found;
   }
 
-  // 从拉取按钮向上找「同时包含 Base URL 文案和输入框」的最小容器（即供应商编辑卡片）。
+  // 保持既有顺序，把新增模型 ID 去重追加到末尾
+  function appendUniqueIds(list, ids) {
+    const result = Array.isArray(list) ? list.slice() : [];
+    for (const id of ids) {
+      if (!result.includes(id)) result.push(id);
+    }
+    return [...new Set(result)];
+  }
+
+  // 从锚点向上找包含「Base URL 输入框」的最小容器（即自定义供应商编辑卡片）。
+  // 智谱 / 内置账号供应商页不渲染这个输入框，因此返回 null，天然不会注入或拉取。
   // 不做全局 document 扫描：内嵌浏览器标签页的地址栏 input（值以 http 开头）会先于表单命中，
   // 导致 baseUrl 被误抓成 127.0.0.1:8420/web 这类无关地址。
   function findFormScope(anchor) {
     let node = anchor && anchor.parentElement;
     while (node) {
-      if (node.querySelector("input") && /Base\s*URL/i.test(node.textContent || "")) return node;
+      if (node.querySelector(SETTINGS_FORM_SELECTOR)) return node;
       node = node.parentElement;
     }
     return null;
@@ -943,83 +990,80 @@
       selectBtns.forEach((btn) => btn && (btn.disabled = true));
 
       try {
-        const cfg = await readZCodeConfig();
-        if (!cfg || !cfg.config) throw new Error("未能获取到 ZCode 供应商配置数据");
-        const rule = resolveProviderRule(cfg, baseUrl, apiKey, getCurrentProviderName());
-        if (!rule) {
-          throw new Error(
-            baseUrl
-              ? `未在配置中找到与 ${baseUrl} 匹配的供应商，请先保存该供应商后再拉取`
-              : "未找到匹配的供应商，请先填写 Base URL 并保存"
-          );
-        }
-
-        const mcr = cfg.config.modelConfigRules || (cfg.config.modelConfigRules = {});
-        if (!Array.isArray(mcr.providerModelRules)) mcr.providerModelRules = [];
-        if (!Array.isArray(mcr.manualProviderModelRules)) mcr.manualProviderModelRules = [];
+        const ruleMissingError = baseUrl
+          ? `未在配置中找到与 ${baseUrl} 匹配的供应商，请先保存该供应商后再拉取`
+          : "未找到匹配的供应商，请先填写 Base URL 并保存";
+        const prepareConfig = (cfg) => {
+          const rule = resolveProviderRule(cfg, baseUrl, apiKey, getCurrentProviderName());
+          if (!rule) throw new Error(ruleMissingError);
+          const mcr = cfg.config.modelConfigRules || (cfg.config.modelConfigRules = {});
+          if (!Array.isArray(mcr.providerModelRules)) mcr.providerModelRules = [];
+          if (!Array.isArray(mcr.manualProviderModelRules)) mcr.manualProviderModelRules = [];
+          return { rule, mcr };
+        };
 
         if (mode === "refresh") {
-          let updated = 0;
-          let created = 0;
-          for (const id of ids) {
-            const modelMeta = metaMap[id];
-            if (!hasMeta(modelMeta)) continue;
-            const target = mcr.providerModelRules.find(
-              (r) => r?.providerId === rule.providerId && r.modelId === id
-            );
-            if (target) {
-              target.config = buildModelConfig(modelMeta, target.config || {});
-              updated++;
-            } else {
-              mcr.providerModelRules.push({
-                modelId: id,
-                providerId: rule.providerId,
-                config: buildModelConfig(modelMeta, null),
-              });
-              created++;
+          const { updated, created } = await commitProviderConfig((cfg) => {
+            const { rule, mcr } = prepareConfig(cfg);
+
+            let updatedCount = 0;
+            let createdCount = 0;
+            for (const id of ids) {
+              const modelMeta = metaMap[id];
+              if (!hasMeta(modelMeta)) continue;
+              const target = mcr.providerModelRules.find(
+                (r) => r?.providerId === rule.providerId && r.modelId === id
+              );
+              if (target) {
+                target.config = buildModelConfig(modelMeta, target.config || {});
+                updatedCount++;
+              } else {
+                mcr.providerModelRules.push({
+                  modelId: id,
+                  providerId: rule.providerId,
+                  config: buildModelConfig(modelMeta, null),
+                });
+                createdCount++;
+              }
             }
-          }
-          if (updated + created === 0) throw new Error("没有可刷新的模型参数");
-          if (!(await writeZCodeConfig(cfg))) throw new Error("写入配置文件失败");
+            if (updatedCount + createdCount === 0) throw new Error("没有可刷新的模型参数");
+            return { updated: updatedCount, created: createdCount };
+          });
           const extra = created > 0 ? `，补建 ${created} 条规则` : "";
           showToast(`🎉 已刷新 ${updated} 个模型的参数${extra}`);
         } else {
-          const pcfg = rule.config || (rule.config = {});
-          const existingIds = getExistingModelIds(rule);
-          const added = ids.filter((id) => !existingIds.has(id));
+          const { added, noMetaCount } = await commitProviderConfig((cfg) => {
+            const { rule, mcr } = prepareConfig(cfg);
 
-          // 1. 写入模型清单（去重，保持既有顺序，新模型追加在末尾）
-          const personal = Array.isArray(pcfg.personalModelIds) ? pcfg.personalModelIds.slice() : [];
-          for (const id of added) {
-            if (!personal.includes(id)) personal.push(id);
-          }
-          pcfg.personalModelIds = [...new Set(personal)];
+            const pcfg = rule.config || (rule.config = {});
+            const existingIds = getExistingModelIds(rule);
+            const addedIds = ids.filter((id) => !existingIds.has(id));
 
-          const order = Array.isArray(pcfg.modelOrder) ? pcfg.modelOrder.slice() : [];
-          for (const id of added) {
-            if (!order.includes(id)) order.push(id);
-          }
-          pcfg.modelOrder = [...new Set(order)];
+            // 1. 写入模型清单（去重，保持既有顺序，新模型追加在末尾）
+            pcfg.personalModelIds = appendUniqueIds(pcfg.personalModelIds, addedIds);
+            pcfg.modelOrder = appendUniqueIds(pcfg.modelOrder, addedIds);
 
-          // 2. 只为接口返回了参数的模型创建规则；无参数模型只进清单，由 ZCode 使用默认值
-          const declared = new Set(
-            mcr.providerModelRules
-              .filter((r) => r?.providerId === rule.providerId)
-              .map((r) => r.modelId)
-          );
-          for (const id of added) {
-            if (declared.has(id)) continue;
-            const modelMeta = metaMap[id];
-            if (!hasMeta(modelMeta)) continue;
-            mcr.providerModelRules.push({
-              modelId: id,
-              providerId: rule.providerId,
-              config: buildModelConfig(modelMeta),
-            });
-          }
-
-          if (!(await writeZCodeConfig(cfg))) throw new Error("写入配置文件失败");
-          const noMetaCount = added.filter((id) => !hasMeta(metaMap[id])).length;
+            // 2. 只为接口返回了参数的模型创建规则；无参数模型只进清单，由 ZCode 使用默认值
+            const declared = new Set(
+              mcr.providerModelRules
+                .filter((r) => r?.providerId === rule.providerId)
+                .map((r) => r.modelId)
+            );
+            for (const id of addedIds) {
+              if (declared.has(id)) continue;
+              const modelMeta = metaMap[id];
+              if (!hasMeta(modelMeta)) continue;
+              mcr.providerModelRules.push({
+                modelId: id,
+                providerId: rule.providerId,
+                config: buildModelConfig(modelMeta),
+              });
+            }
+            return {
+              added: addedIds,
+              noMetaCount: addedIds.filter((id) => !hasMeta(metaMap[id])).length,
+            };
+          });
           showToast(
             added.length > 0
               ? `🎉 成功添加 ${added.length} 个模型${
@@ -1065,11 +1109,7 @@
     }
   }
 
-  // ZCode 3.18.x 的真实 testid；文字扫描只作为上游改版后的最后兜底。
-  const NATIVE_ADD_MODEL_SELECTOR = '[data-testid="model-provider-add-model-button"]';
-  const SETTINGS_FORM_SELECTOR = '[data-testid="model-provider-base-url-input"]';
-
-  // 主页面没有原生按钮；文字兜底只在供应商表单可见时运行，最多每 5 秒一次。
+  // 主页面没有原生按钮或不在自定义供应商表单；文字兜底只在 Base URL 输入框可见时运行，最多每 5 秒一次。
   let lastFallbackScanAt = -Infinity;
   const FALLBACK_SCAN_MS = 5000;
 
@@ -1082,15 +1122,18 @@
     addModelBtn.style.marginLeft = "auto";
   }
 
-  // 注入与官方「添加模型」并排的按钮
+  // 注入与官方「添加模型」并排的按钮；只挂到自定义供应商卡片，智谱 / 内置账号页不注入。
   function checkAndInject() {
     let addModelBtn = document.querySelector(NATIVE_ADD_MODEL_SELECTOR);
 
     // 已注入且还在文档里：只同步样式，不再找原生按钮；React 重挂后按钮会断开，自然落到下面重建。
     const injected = document.getElementById("zcode-auto-pull-models-btn");
     if (injected && injected.isConnected) {
-      if (!addModelBtn) return;
-      if (addModelBtn.parentElement === injected.parentElement) {
+      if (
+        addModelBtn &&
+        addModelBtn.parentElement === injected.parentElement &&
+        findFormScope(addModelBtn)
+      ) {
         styleButtonRow(addModelBtn.parentElement, addModelBtn);
         syncButtonMetrics(injected, addModelBtn);
         return;
@@ -1110,7 +1153,7 @@
       );
     }
 
-    if (!addModelBtn) return;
+    if (!addModelBtn || !findFormScope(addModelBtn)) return;
 
     const parent = addModelBtn.parentElement;
     if (!parent) return;
@@ -1141,6 +1184,10 @@
       e.stopPropagation();
 
       const scope = findFormScope(pullBtn);
+      if (!scope) {
+        showToast("⚠️ 仅自定义供应商支持自动拉取模型");
+        return;
+      }
       const { baseUrl, apiKey, storedApiKey } = await resolveCredentials(scope);
 
       if (!baseUrl) {

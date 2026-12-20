@@ -1,6 +1,8 @@
 # 核心纯函数测试：不访问网络、不依赖本机安装 ZCode、不修改真实 app.asar。
 import json
+import shutil
 import struct
+import subprocess
 
 import inject_tool
 
@@ -102,6 +104,52 @@ def test_build_patches():
     preload_patch = inject_tool.build_preload_patch("ipc")
     assert 'ipc.ipcRenderer.invoke("zcode:puller:write-provider-config"' in preload_patch
     assert "readProviderConfigFile" in preload_patch
+    assert "revision:n" in preload_patch
+    # 读写配置带锁、重试、备份与回读校验
+    assert "provider_config.json" in main_patch
+    assert ".lock" in main_patch
+    assert "conflict:!0" in main_patch
+    assert "puller.bak" in main_patch
+
+
+def test_patch_replace_is_idempotent():
+    main = 'x.handle(y.SaveMcpToUserDirectory,()=>{});'
+    once = inject_tool.patch_main_content(main)
+    assert inject_tool.MAIN_PATCH_MARKER in once
+    assert inject_tool.patch_main_content(once) == once
+
+    preload = (
+        'e.contextBridge.exposeInMainWorld("zcode",{a:1});'
+        "a.ipcRenderer.invoke('x');a.ipcRenderer.invoke('y');b.ipcRenderer.invoke('z');"
+    )
+    patched, ipc_var = inject_tool.patch_preload_content(preload)
+    assert ipc_var == "a"
+    assert inject_tool.PRELOAD_PATCH_MARKER in patched
+    again, _ = inject_tool.patch_preload_content(patched)
+    assert again == patched
+
+
+def test_main_patch_runtime_roundtrip(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        return
+    patch_file = tmp_path / "main-patch.js"
+    patch_file.write_text(inject_tool.build_main_patch("ipc"), encoding="utf-8")
+    home = tmp_path / "home"
+    smoke = inject_tool.SCRIPT_DIR / "tests" / "puller_ipc_smoke.mjs"
+    res = subprocess.run(
+        [node, str(smoke), str(patch_file), str(home)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_puller_scoped_to_custom_provider():
+    src = inject_tool.PULLER_JS_FILE.read_text(encoding="utf-8")
+    assert "SETTINGS_FORM_SELECTOR" in src
+    assert "findFormScope(addModelBtn)" in src
+    assert "仅自定义供应商支持自动拉取模型" in src
+    assert "commitProviderConfig" in src
 
 
 def test_cleanup_temp(tmp_path, monkeypatch):

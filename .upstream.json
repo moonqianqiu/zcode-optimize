@@ -2,12 +2,12 @@
   "zcode-model-puller": {
     "repo": "HHQ-666/zcode-model-puller",
     "ref": "f221eb9ad2ec6cff5fb3ac642021717650bd858e",
-    "checked": "2026-11-26"
+    "checked": "2026-12-20"
   },
   "zcode-lagfix": {
     "repo": "ck-ys/zcode-lagfix",
     "ref": "21399fc3463a74ea4cc60c4c8284411c9c3cf49f",
-    "checked": "2026-12-06",
+    "checked": "2026-12-20",
     "version": "v0.4.6"
   }
 }

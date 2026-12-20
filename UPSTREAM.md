@@ -53,8 +53,8 @@
 
 | 用途 | 选择器 / 接口 | 本地使用处 |
 | --- | --- | --- |
-| 原生「添加模型」按钮 | `[data-testid="model-provider-add-model-button"]` | `zcode-model-puller.js` 注入锚点 |
-| 供应商表单 | `[data-testid="model-provider-base-url-input"]` | 文字兜底只在表单可见时运行 |
+| 供应商表单 / 自定义页判定 | `[data-testid="model-provider-base-url-input"]` | 只在自定义供应商页（带 Base URL 输入框）注入拉取按钮；文字兜底也只在表单可见时运行 |
+| 原生「添加模型」按钮 | `[data-testid="model-provider-add-model-button"]` | `zcode-model-puller.js` 注入锚点（智谱账号页也会渲染该按钮，因此必须再校验 Base URL 输入框在同一表单内） |
 | 会话 pane / 找 store 的锚点 | `[data-session-id]` | `zcode-optimize-core.js` |
 | 分享流程 | `[data-testid="conversation-share-*"]` | 大历史保护放行（DOM 在场即放行） |
 | 分享触发按钮 | `[data-testid="conversation-share-trigger"]` | 点击后开 15s 宽限，覆盖“点击→分享层挂载”之间先触发的补拉 |
@@ -65,6 +65,7 @@
 
 > v0.4.6 新增的宿主契约（`data-following` 跟随状态、`[data-task-item-key]` 左栏条目、主进程 `app.getVersion()` 版本）都是只读归因项，本地两项机制不使用；上游在 4.1.2 实机核对既有 17 个挂点仍在。
 > 2026-12-07 在 4.2.0 上静态复核：上表挂点均在；`loadAllOlder` 形状不变，调用点仍只有 pane 的 `Ao`（分享补齐与 `v4-turn-navigator` 共用，后者仍把 `not-enough-queries` 当终态）；`index.html` 仍有 `</body>`、无 CSP。
+> 2026-12-20 在 4.2.1 上静态复核：上表挂点均仍在；`loadAllOlder` 仍保留 `stale` / `not-enough-queries` / `hydrated` / `retryable-failure` 返回形状（新增 `turnNavigatorHydrationTerminal` 记忆化，已补拉终态直接复用，不影响大历史拦截）；智谱账号供应商页同样渲染 `model-provider-add-model-button` 但不渲染 `model-provider-base-url-input`。上游 GitHub API 本次网络不可达，改用 `git ls-remote` 核对两个仓库 HEAD 均与基线一致（lagfix `21399fc` / model-puller `f221eb9`），无新提交需要吸收。
 
 ## 吸收记录
 
@@ -74,6 +75,7 @@
 | 2026-11-26 | model-puller | `f221eb9` | 建立基线 | 无 |
 | 2026-12-01 | 宿主 ZCode | `4.1.2`（旧备份 4.0.0） | 核对全部宿主契约仍存在；确认 `loadAllOlder` 的真实后台调用方是 `v4-turn-navigator`（`Kvt` 门控，`not-enough-queries` 视作终态），分享走 `shareIntentUntil` 宽限；`loadAllOlder` 返回新增 `retryable-failure`；运行期确认宿主已不再给消息层设 `mask-image` | 补 `shareIntentUntil` 点击宽限（`conversation-share-trigger`，15s）；移除已失效的滚动期关遮罩；更新本台账 |
 | 2026-12-06 | lagfix | `0.4.6` / `21399fc` | 遮罩项自检停用（确认消息层无遮罩）、归因可信化（`jump`/`nav`/`self`/`host`，只读）、日志轮转不覆盖、风暴期节流实验（`stormGuardOn`，默认关）；宿主契约补 `data-following` / `[data-task-item-key]` / 主进程版本读取；明确「不加自动补页刹车」且不改 `loadOlder` 触发/页大小/返回值 | 无代码移植：两项机制（合并刷新、大历史保护）未变，新增项均为诊断/日志或依赖长帧观测器的实验，超出精简范围；仅更新台账与基线 |
+| 2026-12-20 | 上游 / 宿主 | 两上游 HEAD 未变；宿主 `4.2.1` | 复核模型拉取按钮在智谱账号页也会注入的问题；配置写入与宿主 `provider_config.json.lock` 目录锁/原子写并发时出现 `renameSync` 失败并遗留 tmp；宿主 4.2.1 契约复核通过 | 仅自定义供应商页注入拉取按钮；主进程配置写入改为锁内读-改-写 + revision 冲突重试 + Windows 重命名重试 + `.puller.bak` 备份 + 回读校验；更新台账 |
 
 ## 检查方法
 
