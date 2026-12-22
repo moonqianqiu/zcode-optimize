@@ -47,6 +47,9 @@
       --zpull-badge-warn-bg: #fffbeb;
       --zpull-badge-warn-fg: #b45309;
       --zpull-badge-warn-border: #fde68a;
+      --zpull-badge-limit-bg: #eff6ff;
+      --zpull-badge-limit-fg: #1d4ed8;
+      --zpull-badge-limit-border: #bfdbfe;
 
       /* 浅色模式：与官方「添加模型」同族的次级按钮 */
       --zpull-trigger-bg: #f4f4f5;
@@ -82,6 +85,9 @@
       --zpull-badge-warn-bg: rgba(245, 158, 11, 0.15);
       --zpull-badge-warn-fg: #fbbf24;
       --zpull-badge-warn-border: rgba(245, 158, 11, 0.3);
+      --zpull-badge-limit-bg: rgba(59, 130, 246, 0.15);
+      --zpull-badge-limit-fg: #93c5fd;
+      --zpull-badge-limit-border: rgba(59, 130, 246, 0.3);
 
       /* 暗黑模式：与官方「添加模型」同族的次级按钮 */
       --zpull-trigger-bg: rgba(255, 255, 255, 0.08);
@@ -92,7 +98,8 @@
     }
 
     /* 与官方按钮同族的次级按钮样式（尺寸在注入时向官方按钮同步） */
-    #zcode-auto-pull-models-btn {
+    #zcode-auto-pull-models-btn,
+    #zcode-context-limit-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -111,10 +118,12 @@
       transition: background-color 0.15s ease, opacity 0.15s ease;
       user-select: none;
     }
-    #zcode-auto-pull-models-btn:hover {
+    #zcode-auto-pull-models-btn:hover,
+    #zcode-context-limit-btn:hover {
       background: var(--zpull-trigger-hover-bg);
     }
-    #zcode-auto-pull-models-btn:active {
+    #zcode-auto-pull-models-btn:active,
+    #zcode-context-limit-btn:active {
       opacity: 0.85;
     }
     #zcode-auto-pull-models-btn.loading {
@@ -322,6 +331,215 @@
       background: var(--zpull-badge-warn-bg);
       color: var(--zpull-badge-warn-fg);
       border: 1px solid var(--zpull-badge-warn-border);
+    }
+    .zcode-pull-badge-limit {
+      background: var(--zpull-badge-limit-bg);
+      color: var(--zpull-badge-limit-fg);
+      border: 1px solid var(--zpull-badge-limit-border);
+    }
+    .zcode-pull-item .zcode-pull-badge + .zcode-pull-badge {
+      margin-left: 6px;
+    }
+
+    /* 压缩阈值弹窗 */
+    .zcode-context-modal {
+      width: 780px;
+    }
+    .zcode-context-intro {
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--zpull-fg-muted);
+    }
+    .zcode-context-presets {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--zpull-border);
+      border-radius: 8px;
+      background: var(--zpull-list-bg);
+    }
+    .zcode-context-preset-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .zcode-context-preset-label {
+      font-size: 12px;
+      color: var(--zpull-fg-muted);
+      min-width: 96px;
+    }
+    .zcode-context-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .zcode-context-chip {
+      background: var(--zpull-btn-cancel-bg);
+      border: 1px solid var(--zpull-btn-cancel-border);
+      color: var(--zpull-fg);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .zcode-context-chip:hover {
+      background: var(--zpull-btn-cancel-hover);
+    }
+    .zcode-context-chip.active {
+      background: #2563eb;
+      border-color: #2563eb;
+      color: #fff;
+    }
+    .zcode-context-chip:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .zcode-context-custom-input {
+      width: 96px;
+      background: var(--zpull-input-bg);
+      border: 1px solid var(--zpull-input-border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      color: var(--zpull-fg);
+      font-size: 12px;
+      outline: none;
+    }
+    .zcode-context-custom-input:focus {
+      border-color: #3b82f6;
+    }
+    .zcode-context-custom-error {
+      font-size: 11px;
+      color: var(--zpull-badge-warn-fg);
+    }
+    .zcode-context-head,
+    .zcode-context-row {
+      display: grid;
+      grid-template-columns: 20px minmax(150px, 1.5fr) 82px 82px minmax(160px, 1.2fr) minmax(76px, auto);
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+    }
+    .zcode-context-head {
+      font-size: 11px;
+      color: var(--zpull-fg-muted);
+      padding-bottom: 4px;
+    }
+    .zcode-context-row {
+      padding-top: 9px;
+      padding-bottom: 9px;
+      border-bottom: 1px solid var(--zpull-border-subtle);
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.1s;
+    }
+    .zcode-context-row:last-child {
+      border-bottom: none;
+    }
+    .zcode-context-row:hover {
+      background: var(--zpull-item-hover);
+    }
+    .zcode-context-row-disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+    .zcode-context-row-disabled:hover {
+      background: transparent;
+    }
+    .zcode-context-row input[type="checkbox"] {
+      margin: 0;
+      accent-color: #2563eb;
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+      pointer-events: none;
+    }
+    .zcode-context-row-disabled input[type="checkbox"] {
+      cursor: not-allowed;
+    }
+    .zcode-context-model {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .zcode-context-model-name {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--zpull-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .zcode-context-badges {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .zcode-context-badges .zcode-pull-badge {
+      margin-left: 0;
+    }
+    .zcode-context-cell,
+    .zcode-context-preview {
+      font-size: 12px;
+      color: var(--zpull-fg);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .zcode-context-cell-muted {
+      color: var(--zpull-fg-muted);
+    }
+    .zcode-context-preview-changed {
+      color: #2563eb;
+      font-weight: 500;
+    }
+    .dark .zcode-context-preview-changed,
+    html.dark .zcode-context-preview-changed,
+    body.dark .zcode-context-preview-changed {
+      color: #60a5fa;
+    }
+    .zcode-context-status {
+      font-size: 11px;
+      color: var(--zpull-fg-muted);
+      line-height: 1.35;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .zcode-context-status-warn {
+      color: var(--zpull-badge-warn-fg);
+    }
+    .zcode-context-status-ok {
+      color: var(--zpull-badge-new-fg);
+    }
+    .zcode-context-restore-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--zpull-trigger-icon);
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: underline;
+      white-space: nowrap;
+    }
+    .zcode-context-restore-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .zcode-pull-btn-cancel:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .zcode-pull-empty {
+      padding: 24px 16px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--zpull-fg-muted);
     }
     .zcode-pull-hint {
       display: none;
@@ -542,6 +760,248 @@
     return [...new Set(result)];
   }
 
+  function parseThresholdInput(raw) {
+    const text = String(raw || "").trim().toLowerCase().replace(/,/g, "");
+    if (!text) return null;
+    const m = /^(\d+(?:\.\d+)?)\s*(k|m)?$/.exec(text);
+    if (!m) return null;
+    const num = Number(m[1]);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    let tokens = num;
+    if (m[2] === "k") tokens = num * 1000;
+    else if (m[2] === "m") tokens = num * 1000000;
+    tokens = Math.floor(tokens);
+    return tokens >= MIN_COMPACT_THRESHOLD ? tokens : null;
+  }
+
+  // ---------- 压缩阈值：与 ZCode 运行时保持一致的换算 ----------
+  const CONTEXT_LIMITS_STORAGE_KEY = ["zcode", "opt", "limits", "v1"].join(".");
+  const DEFAULT_CONTEXT_WINDOW = 200000;
+  const DEFAULT_MAX_OUTPUT_TOKENS = 32000;
+  const COMPACT_OUTPUT_RESERVE_MIN = 21000;
+  const COMPACT_OUTPUT_RESERVE_RATIO = 0.08;
+  const COMPACT_BUFFER_TOKENS = 13000;
+  const MIN_COMPACT_THRESHOLD = 64000;
+  const RATIO_PRESETS = [0.4, 0.5, 0.6, 0.7, 0.8];
+  const ABSOLUTE_PRESETS = [128000, 200000, 256000, 272000];
+
+  function normalizePositiveInt(value, fallback) {
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  // 与 zcode.cjs 的 positiveInt 对齐：0 是合法值，缺失或非法才回退
+  function normalizeNonNegativeInt(value, fallback) {
+    if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) return fallback;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+  }
+
+  function formatTokens(value) {
+    const n = Math.max(0, Math.round(Number(value) || 0));
+    if (n < 1000) return String(n);
+    if (n % 1000 === 0) return `${(n / 1000).toLocaleString("en-US")}k`;
+    return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+
+  // 与 zcode.cjs 的 shouldAutoCompact / getAutoCompactThreshold 保持一致
+  function computeCompactPolicy(contextWindow, maxOutputTokens) {
+    const cw = normalizeNonNegativeInt(contextWindow, DEFAULT_CONTEXT_WINDOW);
+    const maxOut = normalizeNonNegativeInt(maxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS);
+    const reserveCandidate = Math.min(
+      maxOut,
+      Math.max(COMPACT_OUTPUT_RESERVE_MIN, Math.floor(cw * COMPACT_OUTPUT_RESERVE_RATIO))
+    );
+    const outputReserve = Math.min(reserveCandidate, cw);
+    const effectiveContextWindow = Math.max(0, cw - outputReserve);
+    const thresholdTokens = Math.max(0, effectiveContextWindow - COMPACT_BUFFER_TOKENS);
+    return {
+      contextWindow: cw,
+      maxOutputTokens: maxOut,
+      outputReserve,
+      effectiveContextWindow,
+      thresholdTokens,
+    };
+  }
+
+  // 反算：要自动压缩发生在 targetThreshold，最小需要声明多少 contextWindow
+  function contextWindowForThreshold(targetThreshold, maxOutputTokens) {
+    const target = Math.max(1, Math.ceil(Number(targetThreshold) || 0));
+    const maxOut = normalizeNonNegativeInt(maxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS);
+    let lo = 1;
+    let hi = target + Math.max(maxOut, COMPACT_OUTPUT_RESERVE_MIN) + COMPACT_BUFFER_TOKENS + 1000;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (computeCompactPolicy(mid, maxOut).thresholdTokens >= target) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  }
+
+  function ratioPreset(value) {
+    return { mode: "ratio", value, key: `ratio:${value}` };
+  }
+
+  function absolutePreset(value) {
+    return { mode: "absolute", value, key: `absolute:${value}` };
+  }
+
+  function presetKey(preset) {
+    return preset ? `${preset.mode}:${preset.value}` : "";
+  }
+
+  function presetText(preset) {
+    if (!preset) return "";
+    return preset.mode === "ratio" ? `${Math.round(preset.value * 100)}%` : formatTokens(preset.value);
+  }
+
+  function recordPreset(record) {
+    if (!record || typeof record !== "object") return null;
+    if (record.mode === "ratio") {
+      const value = Number(record.value);
+      return Number.isFinite(value) && value > 0 ? { mode: "ratio", value } : null;
+    }
+    if (record.mode !== "absolute") return null;
+    const tokens = Number(record.triggerTokens ?? record.value);
+    return Number.isFinite(tokens) && tokens > 0 ? { mode: "absolute", value: Math.floor(tokens) } : null;
+  }
+
+  function limitBadgeText(record) {
+    const preset = recordPreset(record);
+    return preset ? `上限 ${presetText(preset)}` : "已设阈值";
+  }
+
+  function computeTargetCap(preset, trueWindow, maxOutputTokens) {
+    const tw = normalizePositiveInt(trueWindow, 0);
+    if (!tw) return { valid: false, reason: "未知真实窗口" };
+    const mode = preset?.mode === "ratio" ? "ratio" : "absolute";
+    const value = Number(preset?.value);
+    if (!Number.isFinite(value) || value <= 0) return { valid: false, reason: "阈值无效" };
+    const targetThreshold = mode === "ratio" ? Math.max(1, Math.floor(tw * value)) : Math.floor(value);
+    if (targetThreshold < MIN_COMPACT_THRESHOLD) {
+      return { valid: false, reason: `阈值不能低于 ${formatTokens(MIN_COMPACT_THRESHOLD)}` };
+    }
+    const original = computeCompactPolicy(tw, maxOutputTokens);
+    if (targetThreshold > tw) {
+      return { valid: false, reason: `超过原窗口 ${formatTokens(tw)}` };
+    }
+    if (targetThreshold >= original.thresholdTokens) {
+      return { valid: false, reason: `原阈值仅 ${formatTokens(original.thresholdTokens)}，无需调整` };
+    }
+    const contextWindow = contextWindowForThreshold(targetThreshold, maxOutputTokens);
+    const policy = computeCompactPolicy(contextWindow, maxOutputTokens);
+    return {
+      valid: true,
+      contextWindow,
+      thresholdTokens: policy.thresholdTokens,
+      targetThreshold,
+      outputReserve: policy.outputReserve,
+      original,
+    };
+  }
+
+  function getRuleContextWindow(ruleConfig) {
+    return normalizePositiveInt(ruleConfig?.properties?.contextWindow, DEFAULT_CONTEXT_WINDOW);
+  }
+
+  function getRuleMaxOutputTokens(ruleConfig) {
+    const max = ruleConfig?.optionSpecs?.maxOutputTokens?.max;
+    // ZCode 的 Y9n 对 <=0 的 maxOutputTokens 会回退到 32000，这里保持一致
+    return normalizePositiveInt(max, DEFAULT_MAX_OUTPUT_TOKENS);
+  }
+
+  // 把已保存的阈值记录套到新的模型配置上；真实窗口已不大于阈值时自动失效并还原
+  function applyStoredLimitToConfig(modelConfig, record, trueWindow, maxOutputTokens) {
+    const preset = recordPreset(record);
+    if (!preset) return { config: modelConfig, record: null, removed: false };
+    const cap = computeTargetCap(preset, trueWindow, maxOutputTokens);
+    const properties = {
+      ...(modelConfig.properties || {}),
+      contextWindow: cap.valid ? cap.contextWindow : trueWindow,
+    };
+    modelConfig.properties = properties;
+    if (!cap.valid) return { config: modelConfig, record: null, removed: true };
+    return {
+      config: modelConfig,
+      record: {
+        trueWindow,
+        mode: preset.mode,
+        value: preset.value,
+        triggerTokens: cap.targetThreshold,
+      },
+      removed: false,
+    };
+  }
+
+  function loadLimitState() {
+    try {
+      const raw = localStorage.getItem(CONTEXT_LIMITS_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveLimitState(state) {
+    try {
+      if (!state || Object.keys(state).length === 0) {
+        localStorage.removeItem(CONTEXT_LIMITS_STORAGE_KEY);
+      } else {
+        localStorage.setItem(CONTEXT_LIMITS_STORAGE_KEY, JSON.stringify(state));
+      }
+    } catch (e) {
+      console.warn("[ZCode Optimize] 保存压缩阈值记录失败:", e);
+    }
+  }
+
+  // 清掉已删除供应商 / 已删除模型 / 结构损坏的记录
+  function pruneLimitState(cfg, state) {
+    const providers = getProviderRules(cfg);
+    const rawRules = cfg?.config?.modelConfigRules?.providerModelRules;
+    const modelRules = Array.isArray(rawRules) ? rawRules : [];
+    const next = {};
+    let changed = false;
+    for (const [providerId, models] of Object.entries(state || {})) {
+      if (!providers.some((r) => r?.providerId === providerId)) {
+        changed = true;
+        continue;
+      }
+      const modelIds = new Set(
+        modelRules
+          .filter((r) => r?.providerId === providerId && typeof r?.modelId === "string")
+          .map((r) => r.modelId)
+      );
+      const kept = {};
+      for (const [modelId, record] of Object.entries(models || {})) {
+        const trueWindow = normalizePositiveInt(record?.trueWindow, 0);
+        if (!modelIds.has(modelId) || !recordPreset(record) || !trueWindow) {
+          changed = true;
+          continue;
+        }
+        kept[modelId] = { ...record, trueWindow };
+      }
+      if (Object.keys(kept).length > 0) next[providerId] = kept;
+      else changed = true;
+    }
+    return { state: next, changed };
+  }
+
+  function reconcileLimitState(cfg) {
+    const result = pruneLimitState(cfg, loadLimitState());
+    if (result.changed) saveLimitState(result.state);
+    return result.state;
+  }
+
+  async function getProviderLimitContext(baseUrl, apiKey) {
+    const cfg = await readZCodeConfig();
+    if (!cfg) return {};
+    const state = reconcileLimitState(cfg);
+    const providerId = resolveProviderRule(cfg, baseUrl, apiKey, getCurrentProviderName())?.providerId;
+    return providerId ? state[providerId] || {} : {};
+  }
+
   // 从锚点向上找包含「Base URL 输入框」的最小容器（即自定义供应商编辑卡片）。
   // 智谱 / 内置账号供应商页不渲染这个输入框，因此返回 null，天然不会注入或拉取。
   // 不做全局 document 扫描：内嵌浏览器标签页的地址栏 input（值以 http 开头）会先于表单命中，
@@ -743,7 +1203,7 @@
     if (!refreshClicked) {
       const buttons = Array.from(document.querySelectorAll("button"));
       for (const b of buttons) {
-        if (b.id === "zcode-auto-pull-models-btn") continue;
+        if (b.id === "zcode-auto-pull-models-btn" || b.id === "zcode-context-limit-btn") continue;
         const aria = (b.getAttribute("aria-label") || "").toLowerCase();
         const title = (b.getAttribute("title") || "").toLowerCase();
         const rect = b.getBoundingClientRect();
@@ -783,6 +1243,7 @@
       ...new Set(models.map((id) => (typeof id === "string" ? id.trim() : "")).filter(Boolean)),
     ];
     const configuredIds = await getConfiguredModelIds(baseUrl, apiKey);
+    const limitMap = await getProviderLimitContext(baseUrl, apiKey);
     const metaMap = meta || {};
 
     const stateMap = new Map();
@@ -915,13 +1376,17 @@
         .map((id) => {
           const info = stateMap.get(id);
           const badge = badgeFor(info);
+          const limitRecord = limitMap[id];
+          const limitBadge = limitRecord
+            ? `<span class="zcode-pull-badge zcode-pull-badge-limit">${escapeHtml(limitBadgeText(limitRecord))}</span>`
+            : "";
           const locked = !isSelectable(info);
           const safeId = escapeHtml(id);
           return `
               <div class="zcode-pull-item${locked ? " zcode-pull-item-disabled" : ""}" data-id="${safeId}">
                 <input type="checkbox" ${locked ? "disabled" : ""} data-id="${safeId}" />
                 <span class="zcode-pull-item-name">${safeId}</span>
-                <span class="zcode-pull-badge ${badge.cls}">${badge.text}</span>
+                <span class="zcode-pull-badge ${badge.cls}">${badge.text}</span>${limitBadge}
               </div>
             `;
         })
@@ -1003,11 +1468,37 @@
         };
 
         if (mode === "refresh") {
-          const { updated, created } = await commitProviderConfig((cfg) => {
+          const outcome = await commitProviderConfig((cfg) => {
             const { rule, mcr } = prepareConfig(cfg);
+            const { state: workingState } = pruneLimitState(cfg, loadLimitState());
+            const providerLimits = { ...(workingState[rule.providerId] || {}) };
 
             let updatedCount = 0;
             let createdCount = 0;
+            let keptLimits = 0;
+            let removedLimits = 0;
+            const applyLimit = (id, baseConfig) => {
+              const record = providerLimits[id];
+              if (!record) return baseConfig;
+              const modelMeta = metaMap[id];
+              const metaCtx = normalizePositiveInt(modelMeta?.contextWindow, 0);
+              const trueWindow = metaCtx || record.trueWindow;
+              const result = applyStoredLimitToConfig(
+                baseConfig,
+                record,
+                trueWindow,
+                getRuleMaxOutputTokens(baseConfig)
+              );
+              if (result.record) {
+                providerLimits[id] = result.record;
+                keptLimits++;
+              } else {
+                delete providerLimits[id];
+                if (result.removed) removedLimits++;
+              }
+              return result.config;
+            };
+
             for (const id of ids) {
               const modelMeta = metaMap[id];
               if (!hasMeta(modelMeta)) continue;
@@ -1015,22 +1506,37 @@
                 (r) => r?.providerId === rule.providerId && r.modelId === id
               );
               if (target) {
-                target.config = buildModelConfig(modelMeta, target.config || {});
+                const baseConfig = buildModelConfig(modelMeta, target.config || {});
+                target.config = applyLimit(id, baseConfig);
                 updatedCount++;
               } else {
+                const baseConfig = applyLimit(id, buildModelConfig(modelMeta, null));
                 mcr.providerModelRules.push({
                   modelId: id,
                   providerId: rule.providerId,
-                  config: buildModelConfig(modelMeta, null),
+                  config: baseConfig,
                 });
                 createdCount++;
               }
             }
             if (updatedCount + createdCount === 0) throw new Error("没有可刷新的模型参数");
-            return { updated: updatedCount, created: createdCount };
+            if (Object.keys(providerLimits).length > 0) workingState[rule.providerId] = providerLimits;
+            else delete workingState[rule.providerId];
+            return {
+              updated: updatedCount,
+              created: createdCount,
+              keptLimits,
+              removedLimits,
+              nextState: workingState,
+            };
           });
+          saveLimitState(outcome.nextState);
+          const { updated, created, keptLimits, removedLimits } = outcome;
           const extra = created > 0 ? `，补建 ${created} 条规则` : "";
-          showToast(`🎉 已刷新 ${updated} 个模型的参数${extra}`);
+          const limitNote =
+            (keptLimits > 0 ? `，保留 ${keptLimits} 个压缩阈值` : "") +
+            (removedLimits > 0 ? `，移除 ${removedLimits} 个失效阈值` : "");
+          showToast(`🎉 已刷新 ${updated} 个模型的参数${extra}${limitNote}`);
         } else {
           const { added, noMetaCount } = await commitProviderConfig((cfg) => {
             const { rule, mcr } = prepareConfig(cfg);
@@ -1095,6 +1601,587 @@
     if (initialScroll) listContainer.scrollTop = initialScroll;
   }
 
+  // 批量设置当前供应商模型的自动压缩阈值；底层按 ZCode 公式反算并改写 contextWindow
+  async function openContextThresholdModal(baseUrl, apiKey) {
+    if (document.querySelector(".zcode-context-modal-overlay")) return;
+    const raw = await readZCodeConfigRaw();
+    if (!raw?.success || !raw.data?.config) {
+      throw new Error(raw?.error ? `读取配置失败: ${raw.error}` : "未能获取到 ZCode 供应商配置数据");
+    }
+    if (document.querySelector(".zcode-context-modal-overlay")) return;
+    const cfg = raw.data;
+    const limitState = reconcileLimitState(cfg);
+    const providerRule = resolveProviderRule(cfg, baseUrl, apiKey, getCurrentProviderName());
+    if (!providerRule) throw new Error("未找到匹配的供应商，请先保存该供应商后再调整压缩阈值");
+    const providerId = providerRule.providerId || "";
+    const providerName = providerRule.providerName || getCurrentProviderName() || "当前供应商";
+    const providerLimits = { ...(providerId ? limitState[providerId] || {} : {}) };
+
+    const mcr = cfg.config.modelConfigRules || {};
+    const providerModelRules = Array.isArray(mcr.providerModelRules) ? mcr.providerModelRules : [];
+    const ruleMap = new Map();
+    for (const r of providerModelRules) {
+      if (r?.providerId === providerId && typeof r?.modelId === "string") ruleMap.set(r.modelId, r);
+    }
+    const orderedIds = getExistingModelIds(providerRule);
+    for (const id of ruleMap.keys()) orderedIds.add(id);
+
+    const infos = new Map();
+    for (const id of orderedIds) {
+      const rule = ruleMap.get(id) || null;
+      const config = rule?.config;
+      const canAdjust =
+        !!rule &&
+        !!config &&
+        typeof config === "object" &&
+        !!config.properties &&
+        typeof config.properties === "object";
+      const record = providerLimits[id] || null;
+      const trueWindow = normalizePositiveInt(record?.trueWindow, 0) || getRuleContextWindow(config);
+      const maxOutputTokens = getRuleMaxOutputTokens(config);
+      const currentWindow = getRuleContextWindow(config);
+      infos.set(id, {
+        id,
+        canAdjust,
+        readonlyReason: rule ? "缺少模型属性，不可调整" : "未配置模型规则，不可调整",
+        trueWindow,
+        maxOutputTokens,
+        currentWindow,
+        currentPolicy: computeCompactPolicy(currentWindow, maxOutputTokens),
+        originalPolicy: computeCompactPolicy(trueWindow, maxOutputTokens),
+        record,
+      });
+    }
+
+    const adjustables = [...infos.values()].filter((info) => info.canAdjust).map((info) => info.id);
+    let selected = new Set(adjustables);
+    let autoSkipped = new Set();
+    let restoreIds = new Set();
+    let currentPreset = null;
+    let saving = false;
+    let errorMessage = "";
+
+    const ratioChips = RATIO_PRESETS.map(
+      (v) =>
+        `<button type="button" class="zcode-context-chip" data-preset-kind="ratio" data-preset-value="${v}">${Math.round(
+          v * 100
+        )}%</button>`
+    ).join("");
+    const absoluteChips = ABSOLUTE_PRESETS.map(
+      (v) =>
+        `<button type="button" class="zcode-context-chip" data-preset-kind="absolute" data-preset-value="${v}">${formatTokens(
+          v
+        )}</button>`
+    ).join("");
+
+    const overlay = document.createElement("div");
+    overlay.className = "zcode-pull-modal-overlay zcode-context-modal-overlay";
+    overlay.innerHTML = `
+      <div class="zcode-pull-modal zcode-context-modal">
+        <div class="zcode-pull-header">
+          <div class="zcode-pull-title">
+            <span>📐</span>
+            <span>调整压缩阈值 · ${escapeHtml(providerName)}</span>
+          </div>
+          <button class="zcode-pull-close" id="zcode-context-close-btn" type="button" title="关闭">✕</button>
+        </div>
+        <div class="zcode-pull-body">
+          <div class="zcode-context-intro">选择期望的自动压缩阈值，保存时自动换算为模型上下文窗口。</div>
+          <div class="zcode-context-presets">
+            <div class="zcode-context-preset-row">
+              <span class="zcode-context-preset-label">按真实窗口比例</span>
+              <div class="zcode-context-chips">${ratioChips}</div>
+            </div>
+            <div class="zcode-context-preset-row">
+              <span class="zcode-context-preset-label">固定阈值</span>
+              <div class="zcode-context-chips">${absoluteChips}</div>
+            </div>
+            <div class="zcode-context-preset-row">
+              <span class="zcode-context-preset-label">自定义</span>
+              <div class="zcode-context-chips">
+                <input type="text" class="zcode-context-custom-input" id="zcode-context-custom-input" placeholder="如 500k" />
+                <button type="button" class="zcode-context-chip" id="zcode-context-custom-apply">应用</button>
+                <span class="zcode-context-custom-error" id="zcode-context-custom-error"></span>
+              </div>
+            </div>
+          </div>
+          <div class="zcode-pull-toolbar">
+            <input type="text" class="zcode-pull-search" id="zcode-context-search" placeholder="搜索模型名称..." />
+            <div class="zcode-pull-btn-group">
+              <button class="zcode-pull-mini-btn" id="zcode-context-select-all" type="button">全选</button>
+              <button class="zcode-pull-mini-btn" id="zcode-context-select-none" type="button">清空</button>
+            </div>
+          </div>
+          <div class="zcode-context-head">
+            <span></span>
+            <span>模型</span>
+            <span>真实窗口</span>
+            <span>当前阈值</span>
+            <span>调整后窗口 → 阈值</span>
+            <span>状态 / 操作</span>
+          </div>
+          <div class="zcode-pull-list zcode-context-list" id="zcode-context-list"></div>
+          <div class="zcode-pull-hint" id="zcode-context-hint"></div>
+        </div>
+        <div class="zcode-pull-footer">
+          <div class="zcode-pull-count-info" id="zcode-context-count"></div>
+          <div class="zcode-pull-footer-btns">
+            <button class="zcode-pull-btn-cancel" id="zcode-context-restore-all" type="button">恢复本供应商全部</button>
+            <button class="zcode-pull-btn-cancel" id="zcode-context-cancel" type="button">取消</button>
+            <button class="zcode-pull-btn-submit" id="zcode-context-confirm" type="button" disabled>
+              <span>保存修改 (0)</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const listEl = overlay.querySelector("#zcode-context-list");
+    const searchInput = overlay.querySelector("#zcode-context-search");
+    const hintEl = overlay.querySelector("#zcode-context-hint");
+    const countEl = overlay.querySelector("#zcode-context-count");
+    const confirmBtn = overlay.querySelector("#zcode-context-confirm");
+    const restoreAllBtn = overlay.querySelector("#zcode-context-restore-all");
+    const customInput = overlay.querySelector("#zcode-context-custom-input");
+    const customError = overlay.querySelector("#zcode-context-custom-error");
+    const selectAllBtn = overlay.querySelector("#zcode-context-select-all");
+    const selectNoneBtn = overlay.querySelector("#zcode-context-select-none");
+
+    function planFor(info) {
+      if (!info.canAdjust) return { kind: "readonly", reason: info.readonlyReason };
+      const isSelected = selected.has(info.id);
+      if (isSelected && restoreIds.has(info.id) && info.record) {
+        return {
+          kind: "restore",
+          selected: true,
+          changed: true,
+          contextWindow: info.trueWindow,
+          thresholdTokens: info.originalPolicy.thresholdTokens,
+          targetThreshold: info.originalPolicy.thresholdTokens,
+        };
+      }
+      if (!currentPreset) return { kind: "idle", selected: isSelected };
+      const cap = computeTargetCap(currentPreset, info.trueWindow, info.maxOutputTokens);
+      if (!cap.valid) return { kind: "invalid", selected: isSelected, reason: cap.reason };
+      if (!isSelected) {
+        return {
+          kind: "unselected",
+          selected: false,
+          contextWindow: cap.contextWindow,
+          thresholdTokens: cap.thresholdTokens,
+          targetThreshold: cap.targetThreshold,
+        };
+      }
+      const record = info.record;
+      const sameWindow = info.currentWindow === cap.contextWindow;
+      const sameRecord =
+        !!record &&
+        record.mode === currentPreset.mode &&
+        Number(record.value) === Number(currentPreset.value) &&
+        normalizePositiveInt(record.trueWindow, 0) === info.trueWindow &&
+        normalizePositiveInt(record.triggerTokens ?? record.value, 0) === cap.targetThreshold;
+      return {
+        kind: "apply",
+        selected: true,
+        changed: !sameWindow || !sameRecord,
+        contextWindow: cap.contextWindow,
+        thresholdTokens: cap.thresholdTokens,
+        targetThreshold: cap.targetThreshold,
+      };
+    }
+
+    function applySearch() {
+      const kw = searchInput.value.toLowerCase().trim();
+      listEl.querySelectorAll(".zcode-context-row").forEach((row) => {
+        const id = (row.getAttribute("data-id") || "").toLowerCase();
+        row.style.display = id.includes(kw) ? "" : "none";
+      });
+    }
+
+    function renderList() {
+      const top = listEl.scrollTop;
+      if (infos.size === 0) {
+        listEl.innerHTML = `<div class="zcode-pull-empty">当前供应商还没有模型参数规则，请先自动拉取模型或刷新参数</div>`;
+        return;
+      }
+      listEl.innerHTML = [...infos.values()]
+        .map((info) => {
+          const plan = planFor(info);
+          const selectable = info.canAdjust && plan.kind !== "invalid";
+          const checked = selected.has(info.id) && selectable;
+          const badges = [];
+          if (info.record) {
+            badges.push(
+              `<span class="zcode-pull-badge zcode-pull-badge-limit">${escapeHtml(limitBadgeText(info.record))}</span>`
+            );
+          }
+
+          let preview = `<span class="zcode-context-preview zcode-context-cell-muted">—</span>`;
+          if (plan.kind === "apply" || plan.kind === "restore") {
+            const muted = plan.kind === "apply" && !plan.changed;
+            preview = `<span class="zcode-context-preview${muted ? "" : " zcode-context-preview-changed"}">${formatTokens(
+              plan.contextWindow
+            )} → ${formatTokens(plan.thresholdTokens)}</span>`;
+          }
+
+          const restoreBtn = info.record
+            ? `<button type="button" class="zcode-context-restore-btn" data-action="restore" data-id="${escapeHtml(
+                info.id
+              )}">${restoreIds.has(info.id) && selected.has(info.id) ? "取消恢复" : "恢复"}</button>`
+            : "";
+
+          let statusText = "";
+          let statusClass = "zcode-context-status";
+          switch (plan.kind) {
+            case "readonly":
+              statusText = escapeHtml(info.readonlyReason);
+              break;
+            case "invalid":
+              statusText = escapeHtml(plan.reason);
+              statusClass += " zcode-context-status-warn";
+              break;
+            case "restore":
+              statusText = "将恢复";
+              statusClass += " zcode-context-status-ok";
+              break;
+            case "apply":
+              statusText = plan.changed ? "将调整" : "无变化";
+              if (plan.changed) statusClass += " zcode-context-status-ok";
+              break;
+            case "unselected":
+              statusText = "未勾选";
+              break;
+          }
+          const status = `<span class="${statusClass}">${statusText}${
+            plan.kind === "readonly" ? "" : restoreBtn
+          }</span>`;
+
+          const rowDisabled = !info.canAdjust || plan.kind === "invalid";
+          return `
+            <div class="zcode-context-row${rowDisabled ? " zcode-context-row-disabled" : ""}" data-id="${escapeHtml(
+              info.id
+            )}">
+              <input type="checkbox" ${checked ? "checked" : ""} ${rowDisabled ? "disabled" : ""} />
+              <div class="zcode-context-model">
+                <span class="zcode-context-model-name" title="${escapeHtml(info.id)}">${escapeHtml(info.id)}</span>
+                ${badges.length ? `<span class="zcode-context-badges">${badges.join("")}</span>` : ""}
+              </div>
+              <span class="zcode-context-cell">${formatTokens(info.trueWindow)}</span>
+              <span class="zcode-context-cell">${formatTokens(info.currentPolicy.thresholdTokens)}</span>
+              ${preview}
+              ${status}
+            </div>
+          `;
+        })
+        .join("");
+      applySearch();
+      listEl.scrollTop = top;
+    }
+
+    function updateChrome() {
+      const presetsEnabled = adjustables.length > 0 && !saving;
+      overlay.querySelectorAll(".zcode-context-chip[data-preset-kind]").forEach((chip) => {
+        const kind = chip.getAttribute("data-preset-kind");
+        const value = Number(chip.getAttribute("data-preset-value"));
+        const active = !!currentPreset && currentPreset.mode === kind && Number(currentPreset.value) === value;
+        chip.classList.toggle("active", active);
+        chip.disabled = !presetsEnabled;
+      });
+      const customApplyBtn = overlay.querySelector("#zcode-context-custom-apply");
+      if (customApplyBtn) customApplyBtn.disabled = !presetsEnabled;
+      customInput.disabled = !presetsEnabled;
+      selectAllBtn.disabled = !presetsEnabled;
+      selectNoneBtn.disabled = !presetsEnabled;
+
+      let saveItems = 0;
+      let adjustedCount = 0;
+      let restoredCount = 0;
+      let skippedCount = 0;
+      let hasRestorable = false;
+      for (const info of infos.values()) {
+        if (info.canAdjust && info.record) hasRestorable = true;
+        const plan = planFor(info);
+        if (plan.kind === "invalid" && autoSkipped.has(info.id)) skippedCount++;
+        if (!selected.has(info.id) || !info.canAdjust) continue;
+        if (plan.kind === "restore" && plan.changed) {
+          saveItems++;
+          restoredCount++;
+        } else if (plan.kind === "apply" && plan.changed) {
+          saveItems++;
+          adjustedCount++;
+        }
+      }
+
+      if (countEl) {
+        if (adjustables.length === 0) {
+          countEl.textContent = "没有可调整的模型";
+        } else {
+          const parts = [];
+          if (adjustedCount > 0) parts.push(`将调整 ${adjustedCount} 个模型`);
+          if (restoredCount > 0) parts.push(`恢复 ${restoredCount} 个`);
+          if (skippedCount > 0) parts.push(`跳过 ${skippedCount} 个`);
+          countEl.textContent = parts.length ? parts.join(" · ") : "选择目标阈值";
+        }
+      }
+      confirmBtn.disabled = saving || saveItems === 0;
+      confirmBtn.innerHTML = saving
+        ? `<span>⏳ 正在保存...</span>`
+        : `<span>保存修改 (${saveItems})</span>`;
+      restoreAllBtn.disabled = saving || !hasRestorable;
+      overlay.querySelector("#zcode-context-cancel").disabled = saving;
+      overlay.querySelector("#zcode-context-close-btn").disabled = saving;
+
+      let hintText = errorMessage;
+      if (!hintText && skippedCount > 0) {
+        hintText = `⚠️ 已跳过 ${skippedCount} 个模型：目标阈值不低于原阈值或超过原窗口`;
+      }
+      if (hintEl) {
+        hintEl.style.display = hintText ? "block" : "none";
+        hintEl.textContent = hintText || "";
+      }
+    }
+
+    function renderAll() {
+      renderList();
+      updateChrome();
+    }
+
+    function setPreset(preset, toggleIfSame) {
+      if (saving) return;
+      const wasAuto = autoSkipped;
+      autoSkipped = new Set();
+      for (const id of wasAuto) {
+        if (infos.get(id)?.canAdjust) selected.add(id);
+      }
+      restoreIds.clear();
+      const same = !!currentPreset && presetKey(currentPreset) === presetKey(preset);
+      currentPreset = toggleIfSame && same ? null : preset;
+      errorMessage = "";
+      customError.textContent = "";
+      if (currentPreset) {
+        for (const id of [...selected]) {
+          const info = infos.get(id);
+          if (!info?.canAdjust) {
+            selected.delete(id);
+            continue;
+          }
+          const cap = computeTargetCap(currentPreset, info.trueWindow, info.maxOutputTokens);
+          if (!cap.valid) {
+            selected.delete(id);
+            autoSkipped.add(id);
+          }
+        }
+      }
+      renderAll();
+    }
+
+    overlay.querySelectorAll(".zcode-context-chip[data-preset-kind]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const kind = chip.getAttribute("data-preset-kind");
+        const value = Number(chip.getAttribute("data-preset-value"));
+        setPreset(kind === "ratio" ? ratioPreset(value) : absolutePreset(value), true);
+      });
+    });
+
+    const applyCustomInput = () => {
+      if (saving) return;
+      const tokens = parseThresholdInput(customInput.value);
+      if (!tokens) {
+        customError.textContent = `请输入不少于 ${formatTokens(MIN_COMPACT_THRESHOLD)} 的阈值，如 500k`;
+        return;
+      }
+      setPreset(absolutePreset(tokens), false);
+    };
+    overlay.querySelector("#zcode-context-custom-apply").addEventListener("click", applyCustomInput);
+    customInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyCustomInput();
+      }
+    });
+
+    selectAllBtn.addEventListener("click", () => {
+      if (saving) return;
+      selected = new Set();
+      autoSkipped = new Set();
+      for (const info of infos.values()) {
+        if (!info.canAdjust) continue;
+        if (currentPreset && !restoreIds.has(info.id)) {
+          const cap = computeTargetCap(currentPreset, info.trueWindow, info.maxOutputTokens);
+          if (!cap.valid) {
+            autoSkipped.add(info.id);
+            continue;
+          }
+        }
+        selected.add(info.id);
+      }
+      errorMessage = "";
+      renderAll();
+    });
+
+    selectNoneBtn.addEventListener("click", () => {
+      if (saving) return;
+      selected.clear();
+      restoreIds.clear();
+      autoSkipped.clear();
+      errorMessage = "";
+      renderAll();
+    });
+
+    listEl.addEventListener("click", (e) => {
+      if (saving) return;
+      const restoreBtn = e.target.closest("[data-action='restore']");
+      if (restoreBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = restoreBtn.getAttribute("data-id");
+        const info = infos.get(id);
+        if (!info?.record) return;
+        if (restoreIds.has(id)) {
+          restoreIds.delete(id);
+        } else {
+          restoreIds.add(id);
+          selected.add(id);
+          autoSkipped.delete(id);
+        }
+        errorMessage = "";
+        renderAll();
+        return;
+      }
+      const row = e.target.closest(".zcode-context-row");
+      if (!row) return;
+      const id = row.getAttribute("data-id");
+      const info = infos.get(id);
+      if (!info?.canAdjust) return;
+      const plan = planFor(info);
+      if (plan.kind === "invalid") return;
+      if (selected.has(id)) {
+        selected.delete(id);
+        restoreIds.delete(id);
+      } else {
+        selected.add(id);
+        autoSkipped.delete(id);
+      }
+      errorMessage = "";
+      renderAll();
+    });
+
+    searchInput.addEventListener("input", applySearch);
+
+    restoreAllBtn.addEventListener("click", () => {
+      if (saving) return;
+      const withLimits = [...infos.values()]
+        .filter((info) => info.canAdjust && info.record)
+        .map((info) => info.id);
+      if (withLimits.length === 0) return;
+      currentPreset = null;
+      autoSkipped = new Set();
+      restoreIds = new Set(withLimits);
+      selected = new Set(withLimits);
+      customError.textContent = "";
+      errorMessage = "";
+      renderAll();
+    });
+
+    function closeModal(force = false) {
+      if (saving && !force) return;
+      document.removeEventListener("keydown", onKeydown);
+      overlay.remove();
+    }
+    const onKeydown = (e) => {
+      if (e.key === "Escape") closeModal();
+    };
+    document.addEventListener("keydown", onKeydown);
+    overlay.addEventListener("mousedown", (e) => {
+      if (e.target === overlay) closeModal();
+    });
+    overlay.querySelector("#zcode-context-close-btn").addEventListener("click", () => closeModal());
+    overlay.querySelector("#zcode-context-cancel").addEventListener("click", () => closeModal());
+
+    confirmBtn.addEventListener("click", async () => {
+      if (saving) return;
+      const items = [];
+      for (const info of infos.values()) {
+        if (!info.canAdjust || !selected.has(info.id)) continue;
+        const plan = planFor(info);
+        if (plan.kind === "restore") {
+          items.push({ id: info.id, action: "restore", trueWindow: info.trueWindow });
+        } else if (plan.kind === "apply" && plan.changed && currentPreset) {
+          items.push({
+            id: info.id,
+            action: "apply",
+            trueWindow: info.trueWindow,
+            preset: { mode: currentPreset.mode, value: currentPreset.value },
+            contextWindow: plan.contextWindow,
+            targetThreshold: plan.targetThreshold,
+          });
+        }
+      }
+      if (items.length === 0) return;
+      const skippedAtSave = autoSkipped.size;
+      saving = true;
+      errorMessage = "";
+      renderAll();
+      try {
+        const outcome = await commitProviderConfig((commitCfg) => {
+          const rule = getProviderRules(commitCfg).find((r) => r?.providerId === providerId);
+          if (!rule) throw new Error("当前供应商已不存在，请关闭后重试");
+          const commitMcr = commitCfg.config.modelConfigRules || (commitCfg.config.modelConfigRules = {});
+          if (!Array.isArray(commitMcr.providerModelRules)) commitMcr.providerModelRules = [];
+          const { state: workingState } = pruneLimitState(commitCfg, loadLimitState());
+          const providerRecord = { ...(workingState[providerId] || {}) };
+          let adjustedCount = 0;
+          let restoredCount = 0;
+          for (const item of items) {
+            const target = commitMcr.providerModelRules.find(
+              (r) => r?.providerId === providerId && r.modelId === item.id
+            );
+            if (!target || !target.config || typeof target.config !== "object") {
+              throw new Error(`模型 ${item.id} 的规则已不存在，请关闭后重试`);
+            }
+            const properties = { ...(target.config.properties || {}) };
+            if (item.action === "restore") {
+              properties.contextWindow = item.trueWindow;
+              target.config.properties = properties;
+              delete providerRecord[item.id];
+              restoredCount++;
+            } else {
+              properties.contextWindow = item.contextWindow;
+              target.config.properties = properties;
+              providerRecord[item.id] = {
+                trueWindow: item.trueWindow,
+                mode: item.preset.mode,
+                value: item.preset.value,
+                triggerTokens: item.targetThreshold,
+              };
+              adjustedCount++;
+            }
+          }
+          if (Object.keys(providerRecord).length > 0) workingState[providerId] = providerRecord;
+          else delete workingState[providerId];
+          return { adjustedCount, restoredCount, nextState: workingState };
+        });
+        saveLimitState(outcome.nextState);
+        saving = false;
+        closeModal(true);
+        const parts = [];
+        if (outcome.adjustedCount > 0) parts.push(`调整 ${outcome.adjustedCount} 个模型的压缩阈值`);
+        if (outcome.restoredCount > 0) parts.push(`恢复 ${outcome.restoredCount} 个模型的真实窗口`);
+        const skipNote = skippedAtSave > 0 ? `，跳过 ${skippedAtSave} 个` : "";
+        showToast(`🎉 已${parts.join("，")}${skipNote}`);
+        setTimeout(() => triggerZCodeUIRefresh(), 120);
+      } catch (err) {
+        console.error("[ZCode Optimize] 保存压缩阈值失败:", err);
+        saving = false;
+        errorMessage = `❌ 保存失败: ${err.message}`;
+        renderAll();
+      }
+    });
+
+    document.body.appendChild(overlay);
+    renderAll();
+  }
+
   // 尺寸与圆角向官方「添加模型」按钮对齐，各版本都能自动贴合
   function syncButtonMetrics(pullBtn, addModelBtn) {
     try {
@@ -1113,7 +2200,7 @@
   let lastFallbackScanAt = -Infinity;
   const FALLBACK_SCAN_MS = 5000;
 
-  // 官方该行是 space-between，按钮会被顶到两端；用自动外边距把两个按钮收拢到右侧
+  // 官方该行是 space-between，按钮会被顶到两端；用自动外边距把三个按钮收拢到右侧
   function styleButtonRow(parent, addModelBtn) {
     parent.style.display = "flex";
     parent.style.alignItems = "center";
@@ -1126,20 +2213,30 @@
   function checkAndInject() {
     let addModelBtn = document.querySelector(NATIVE_ADD_MODEL_SELECTOR);
 
-    // 已注入且还在文档里：只同步样式，不再找原生按钮；React 重挂后按钮会断开，自然落到下面重建。
-    const injected = document.getElementById("zcode-auto-pull-models-btn");
-    if (injected && injected.isConnected) {
+    // 已注入且还在文档里：只同步样式和顺序，不再找原生按钮；React 重挂后按钮会断开，自然落到下面重建。
+    const injectedPull = document.getElementById("zcode-auto-pull-models-btn");
+    const injectedContext = document.getElementById("zcode-context-limit-btn");
+    if (
+      injectedPull?.isConnected &&
+      injectedContext?.isConnected &&
+      addModelBtn &&
+      addModelBtn.parentElement === injectedPull.parentElement &&
+      injectedPull.parentElement === injectedContext.parentElement &&
+      findFormScope(addModelBtn)
+    ) {
+      styleButtonRow(addModelBtn.parentElement, addModelBtn);
+      syncButtonMetrics(injectedContext, addModelBtn);
+      syncButtonMetrics(injectedPull, addModelBtn);
       if (
-        addModelBtn &&
-        addModelBtn.parentElement === injected.parentElement &&
-        findFormScope(addModelBtn)
+        addModelBtn.nextElementSibling !== injectedContext ||
+        injectedContext.nextElementSibling !== injectedPull
       ) {
-        styleButtonRow(addModelBtn.parentElement, addModelBtn);
-        syncButtonMetrics(injected, addModelBtn);
-        return;
+        addModelBtn.after(injectedContext, injectedPull);
       }
-      injected.remove();
+      return;
     }
+    injectedContext?.remove();
+    injectedPull?.remove();
 
     if (!addModelBtn) {
       // 主页面没有供应商表单：不做全量扫描。
@@ -1149,7 +2246,10 @@
       lastFallbackScanAt = now;
       const btns = Array.from(document.querySelectorAll("button"));
       addModelBtn = btns.find(
-        (b) => b.textContent.includes("添加模型") && b.getAttribute("id") !== "zcode-auto-pull-models-btn"
+        (b) =>
+          b.textContent.includes("添加模型") &&
+          b.getAttribute("id") !== "zcode-auto-pull-models-btn" &&
+          b.getAttribute("id") !== "zcode-context-limit-btn"
       );
     }
 
@@ -1160,11 +2260,37 @@
 
     styleButtonRow(parent, addModelBtn);
 
-    const existing = parent.querySelector("#zcode-auto-pull-models-btn");
-    if (existing) {
-      syncButtonMetrics(existing, addModelBtn);
-      return;
-    }
+    // 顺序固定为：[+ 添加模型] [📐 压缩阈值] [⚡️ 自动拉取模型]
+    parent
+      .querySelectorAll("#zcode-auto-pull-models-btn, #zcode-context-limit-btn")
+      .forEach((btn) => btn.remove());
+
+    const contextBtn = document.createElement("button");
+    contextBtn.id = "zcode-context-limit-btn";
+    contextBtn.type = "button";
+    contextBtn.setAttribute("title", "调整自动压缩阈值（实际会换算并修改模型上下文窗口）");
+    syncButtonMetrics(contextBtn, addModelBtn);
+    contextBtn.innerHTML = `<span>📐</span><span>压缩阈值</span>`;
+    contextBtn.onclick = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const scope = findFormScope(contextBtn);
+      if (!scope) {
+        showToast("⚠️ 仅自定义供应商支持调整压缩阈值");
+        return;
+      }
+      try {
+        const { baseUrl, apiKey } = await resolveCredentials(scope);
+        if (!baseUrl) {
+          showToast("⚠️ 请先在上方填写 Base URL");
+          return;
+        }
+        await openContextThresholdModal(baseUrl, apiKey);
+      } catch (err) {
+        console.error("[ZCode Optimize] 打开压缩阈值弹窗失败:", err);
+        showToast(`❌ ${err.message || "打开压缩阈值弹窗失败"}`);
+      }
+    };
 
     const pullBtn = document.createElement("button");
     pullBtn.id = "zcode-auto-pull-models-btn";
@@ -1273,7 +2399,7 @@
       }
     };
 
-    addModelBtn.after(pullBtn);
+    addModelBtn.after(contextBtn, pullBtn);
   }
 
   // 长会话流式输出时 DOM 持续变更；每次变更同步扫按钮会放大开销。

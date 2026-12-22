@@ -150,6 +150,24 @@ def test_puller_scoped_to_custom_provider():
     assert "findFormScope(addModelBtn)" in src
     assert "仅自定义供应商支持自动拉取模型" in src
     assert "commitProviderConfig" in src
+    # 压缩阈值按钮与原生按钮同排，顺序：[+ 添加模型] [压缩阈值] [自动拉取模型]
+    assert "zcode-context-limit-btn" in src
+    assert "addModelBtn.after(contextBtn, pullBtn)" in src
+    assert "openContextThresholdModal" in src
+    assert "reconcileLimitState" in src
+    assert "恢复本供应商全部" in src
+
+
+def test_context_threshold_math_runtime():
+    node = shutil.which("node")
+    if not node:
+        return
+    smoke = inject_tool.SCRIPT_DIR / "tests" / "puller_context_smoke.mjs"
+    res = subprocess.run(
+        [node, str(smoke), str(inject_tool.PULLER_JS_FILE)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
 
 
 def test_cleanup_temp(tmp_path, monkeypatch):

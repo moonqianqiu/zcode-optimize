@@ -66,6 +66,7 @@
 > v0.4.6 新增的宿主契约（`data-following` 跟随状态、`[data-task-item-key]` 左栏条目、主进程 `app.getVersion()` 版本）都是只读归因项，本地两项机制不使用；上游在 4.1.2 实机核对既有 17 个挂点仍在。
 > 2026-12-07 在 4.2.0 上静态复核：上表挂点均在；`loadAllOlder` 形状不变，调用点仍只有 pane 的 `Ao`（分享补齐与 `v4-turn-navigator` 共用，后者仍把 `not-enough-queries` 当终态）；`index.html` 仍有 `</body>`、无 CSP。
 > 2026-12-20 在 4.2.1 上静态复核：上表挂点均仍在；`loadAllOlder` 仍保留 `stale` / `not-enough-queries` / `hydrated` / `retryable-failure` 返回形状（新增 `turnNavigatorHydrationTerminal` 记忆化，已补拉终态直接复用，不影响大历史拦截）；智谱账号供应商页同样渲染 `model-provider-add-model-button` 但不渲染 `model-provider-base-url-input`。上游 GitHub API 本次网络不可达，改用 `git ls-remote` 核对两个仓库 HEAD 均与基线一致（lagfix `21399fc` / model-puller `f221eb9`），无新提交需要吸收。
+> 2026-12-22 本地新增「压缩阈值」功能：从 `resources/glm/zcode.cjs`（4.2.1）确认自动压缩公式为 `outputReserve = min(maxOutputTokens ?? 32000, max(21000, floor(contextWindow * 0.08)))`、`threshold = contextWindow - outputReserve - 13000`；插件据此从目标阈值反算 `properties.contextWindow`，阈值记录放在渲染端 localStorage，不修改 ZCode 运行时与宿主契约。
 
 ## 吸收记录
 
