@@ -344,44 +344,71 @@
     /* 压缩阈值弹窗 */
     .zcode-context-modal {
       width: 780px;
+      max-height: 92vh;
+    }
+    .zcode-context-modal .zcode-pull-header {
+      padding: 10px 16px;
+    }
+    .zcode-context-modal .zcode-pull-title {
+      font-size: 15px;
+    }
+    .zcode-context-modal .zcode-pull-body {
+      padding: 10px 16px;
+      gap: 8px;
+      min-height: 0;
+    }
+    .zcode-context-modal .zcode-pull-footer {
+      padding: 10px 16px;
+    }
+    .zcode-context-modal .zcode-pull-search {
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+    .zcode-context-modal .zcode-pull-mini-btn {
+      padding: 4px 9px;
+    }
+    .zcode-context-modal .zcode-pull-list {
+      max-height: 520px;
     }
     .zcode-context-intro {
-      font-size: 12px;
-      line-height: 1.5;
+      font-size: 11px;
+      line-height: 1.35;
       color: var(--zpull-fg-muted);
     }
     .zcode-context-presets {
       display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding: 10px 12px;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      padding: 8px 10px;
       border: 1px solid var(--zpull-border);
       border-radius: 8px;
       background: var(--zpull-list-bg);
     }
-    .zcode-context-preset-row {
+    .zcode-context-preset-group {
       display: flex;
-      align-items: center;
-      gap: 8px;
       flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
     }
     .zcode-context-preset-label {
-      font-size: 12px;
+      font-size: 11px;
       color: var(--zpull-fg-muted);
-      min-width: 96px;
+      white-space: nowrap;
     }
     .zcode-context-chips {
       display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
+      flex-wrap: nowrap;
+      gap: 4px;
       align-items: center;
     }
     .zcode-context-chip {
       background: var(--zpull-btn-cancel-bg);
       border: 1px solid var(--zpull-btn-cancel-border);
       color: var(--zpull-fg);
-      font-size: 12px;
-      padding: 4px 10px;
+      font-size: 11px;
+      padding: 3px 8px;
       border-radius: 6px;
       cursor: pointer;
       white-space: nowrap;
@@ -400,13 +427,13 @@
       cursor: not-allowed;
     }
     .zcode-context-custom-input {
-      width: 96px;
+      width: 84px;
       background: var(--zpull-input-bg);
       border: 1px solid var(--zpull-input-border);
       border-radius: 6px;
-      padding: 4px 8px;
+      padding: 3px 7px;
       color: var(--zpull-fg);
-      font-size: 12px;
+      font-size: 11px;
       outline: none;
     }
     .zcode-context-custom-input:focus {
@@ -419,7 +446,7 @@
     .zcode-context-head,
     .zcode-context-row {
       display: grid;
-      grid-template-columns: 20px minmax(150px, 1.5fr) 82px 82px minmax(160px, 1.2fr) minmax(76px, auto);
+      grid-template-columns: 20px minmax(190px, 1.7fr) 68px 70px minmax(136px, 1.1fr) minmax(72px, auto);
       align-items: center;
       gap: 8px;
       padding: 0 12px;
@@ -427,11 +454,11 @@
     .zcode-context-head {
       font-size: 11px;
       color: var(--zpull-fg-muted);
-      padding-bottom: 4px;
+      padding-bottom: 2px;
     }
     .zcode-context-row {
-      padding-top: 9px;
-      padding-bottom: 9px;
+      padding-top: 6px;
+      padding-bottom: 6px;
       border-bottom: 1px solid var(--zpull-border-subtle);
       cursor: pointer;
       user-select: none;
@@ -464,10 +491,13 @@
     .zcode-context-model {
       min-width: 0;
       display: flex;
-      flex-direction: column;
-      gap: 3px;
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
     }
     .zcode-context-model-name {
+      flex: 1 1 auto;
+      min-width: 0;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 12px;
       color: var(--zpull-fg);
@@ -476,12 +506,15 @@
       white-space: nowrap;
     }
     .zcode-context-badges {
+      flex: 0 0 auto;
       display: flex;
       gap: 4px;
-      flex-wrap: wrap;
     }
     .zcode-context-badges .zcode-pull-badge {
       margin-left: 0;
+      padding: 1px 5px;
+      font-size: 10px;
+      white-space: nowrap;
     }
     .zcode-context-cell,
     .zcode-context-preview {
@@ -507,9 +540,9 @@
       color: var(--zpull-fg-muted);
       line-height: 1.35;
       display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 2px;
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
     }
     .zcode-context-status-warn {
       color: var(--zpull-badge-warn-fg);
@@ -1688,21 +1721,21 @@
         <div class="zcode-pull-body">
           <div class="zcode-context-intro">选择期望的自动压缩阈值，保存时自动换算为模型上下文窗口。</div>
           <div class="zcode-context-presets">
-            <div class="zcode-context-preset-row">
+            <div class="zcode-context-preset-group">
               <span class="zcode-context-preset-label">按真实窗口比例</span>
               <div class="zcode-context-chips">${ratioChips}</div>
             </div>
-            <div class="zcode-context-preset-row">
+            <div class="zcode-context-preset-group">
               <span class="zcode-context-preset-label">固定阈值</span>
               <div class="zcode-context-chips">${absoluteChips}</div>
             </div>
-            <div class="zcode-context-preset-row">
+            <div class="zcode-context-preset-group">
               <span class="zcode-context-preset-label">自定义</span>
               <div class="zcode-context-chips">
                 <input type="text" class="zcode-context-custom-input" id="zcode-context-custom-input" placeholder="如 500k" />
                 <button type="button" class="zcode-context-chip" id="zcode-context-custom-apply">应用</button>
-                <span class="zcode-context-custom-error" id="zcode-context-custom-error"></span>
               </div>
+              <span class="zcode-context-custom-error" id="zcode-context-custom-error"></span>
             </div>
           </div>
           <div class="zcode-pull-toolbar">
@@ -1726,7 +1759,7 @@
         <div class="zcode-pull-footer">
           <div class="zcode-pull-count-info" id="zcode-context-count"></div>
           <div class="zcode-pull-footer-btns">
-            <button class="zcode-pull-btn-cancel" id="zcode-context-restore-all" type="button">恢复本供应商全部</button>
+            <button class="zcode-pull-btn-cancel" id="zcode-context-restore-all" type="button">恢复本供应商</button>
             <button class="zcode-pull-btn-cancel" id="zcode-context-cancel" type="button">取消</button>
             <button class="zcode-pull-btn-submit" id="zcode-context-confirm" type="button" disabled>
               <span>保存修改 (0)</span>
@@ -1744,8 +1777,11 @@
     const restoreAllBtn = overlay.querySelector("#zcode-context-restore-all");
     const customInput = overlay.querySelector("#zcode-context-custom-input");
     const customError = overlay.querySelector("#zcode-context-custom-error");
+    const customApplyBtn = overlay.querySelector("#zcode-context-custom-apply");
     const selectAllBtn = overlay.querySelector("#zcode-context-select-all");
     const selectNoneBtn = overlay.querySelector("#zcode-context-select-none");
+    const cancelBtn = overlay.querySelector("#zcode-context-cancel");
+    const closeBtn = overlay.querySelector("#zcode-context-close-btn");
 
     function planFor(info) {
       if (!info.canAdjust) return { kind: "readonly", reason: info.readonlyReason };
@@ -1809,12 +1845,9 @@
           const plan = planFor(info);
           const selectable = info.canAdjust && plan.kind !== "invalid";
           const checked = selected.has(info.id) && selectable;
-          const badges = [];
-          if (info.record) {
-            badges.push(
-              `<span class="zcode-pull-badge zcode-pull-badge-limit">${escapeHtml(limitBadgeText(info.record))}</span>`
-            );
-          }
+          const limitBadge = info.record
+            ? `<span class="zcode-pull-badge zcode-pull-badge-limit">${escapeHtml(limitBadgeText(info.record))}</span>`
+            : "";
 
           let preview = `<span class="zcode-context-preview zcode-context-cell-muted">—</span>`;
           if (plan.kind === "apply" || plan.kind === "restore") {
@@ -1864,7 +1897,7 @@
               <input type="checkbox" ${checked ? "checked" : ""} ${rowDisabled ? "disabled" : ""} />
               <div class="zcode-context-model">
                 <span class="zcode-context-model-name" title="${escapeHtml(info.id)}">${escapeHtml(info.id)}</span>
-                ${badges.length ? `<span class="zcode-context-badges">${badges.join("")}</span>` : ""}
+                ${limitBadge ? `<span class="zcode-context-badges">${limitBadge}</span>` : ""}
               </div>
               <span class="zcode-context-cell">${formatTokens(info.trueWindow)}</span>
               <span class="zcode-context-cell">${formatTokens(info.currentPolicy.thresholdTokens)}</span>
@@ -1887,8 +1920,7 @@
         chip.classList.toggle("active", active);
         chip.disabled = !presetsEnabled;
       });
-      const customApplyBtn = overlay.querySelector("#zcode-context-custom-apply");
-      if (customApplyBtn) customApplyBtn.disabled = !presetsEnabled;
+      customApplyBtn.disabled = !presetsEnabled;
       customInput.disabled = !presetsEnabled;
       selectAllBtn.disabled = !presetsEnabled;
       selectNoneBtn.disabled = !presetsEnabled;
@@ -1912,33 +1944,29 @@
         }
       }
 
-      if (countEl) {
-        if (adjustables.length === 0) {
-          countEl.textContent = "没有可调整的模型";
-        } else {
-          const parts = [];
-          if (adjustedCount > 0) parts.push(`将调整 ${adjustedCount} 个模型`);
-          if (restoredCount > 0) parts.push(`恢复 ${restoredCount} 个`);
-          if (skippedCount > 0) parts.push(`跳过 ${skippedCount} 个`);
-          countEl.textContent = parts.length ? parts.join(" · ") : "选择目标阈值";
-        }
+      if (adjustables.length === 0) {
+        countEl.textContent = "没有可调整的模型";
+      } else {
+        const parts = [];
+        if (adjustedCount > 0) parts.push(`将调整 ${adjustedCount} 个模型`);
+        if (restoredCount > 0) parts.push(`恢复 ${restoredCount} 个`);
+        if (skippedCount > 0) parts.push(`跳过 ${skippedCount} 个`);
+        countEl.textContent = parts.length ? parts.join(" · ") : "选择目标阈值";
       }
       confirmBtn.disabled = saving || saveItems === 0;
       confirmBtn.innerHTML = saving
         ? `<span>⏳ 正在保存...</span>`
         : `<span>保存修改 (${saveItems})</span>`;
       restoreAllBtn.disabled = saving || !hasRestorable;
-      overlay.querySelector("#zcode-context-cancel").disabled = saving;
-      overlay.querySelector("#zcode-context-close-btn").disabled = saving;
+      cancelBtn.disabled = saving;
+      closeBtn.disabled = saving;
 
       let hintText = errorMessage;
       if (!hintText && skippedCount > 0) {
         hintText = `⚠️ 已跳过 ${skippedCount} 个模型：目标阈值不低于原阈值或超过原窗口`;
       }
-      if (hintEl) {
-        hintEl.style.display = hintText ? "block" : "none";
-        hintEl.textContent = hintText || "";
-      }
+      hintEl.style.display = hintText ? "block" : "none";
+      hintEl.textContent = hintText || "";
     }
 
     function renderAll() {
@@ -1992,7 +2020,7 @@
       }
       setPreset(absolutePreset(tokens), false);
     };
-    overlay.querySelector("#zcode-context-custom-apply").addEventListener("click", applyCustomInput);
+    customApplyBtn.addEventListener("click", applyCustomInput);
     customInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -2039,6 +2067,13 @@
         if (!info?.record) return;
         if (restoreIds.has(id)) {
           restoreIds.delete(id);
+          if (currentPreset) {
+            const cap = computeTargetCap(currentPreset, info.trueWindow, info.maxOutputTokens);
+            if (!cap.valid) {
+              selected.delete(id);
+              autoSkipped.add(id);
+            }
+          }
         } else {
           restoreIds.add(id);
           selected.add(id);
@@ -2095,8 +2130,8 @@
     overlay.addEventListener("mousedown", (e) => {
       if (e.target === overlay) closeModal();
     });
-    overlay.querySelector("#zcode-context-close-btn").addEventListener("click", () => closeModal());
-    overlay.querySelector("#zcode-context-cancel").addEventListener("click", () => closeModal());
+    closeBtn.addEventListener("click", () => closeModal());
+    cancelBtn.addEventListener("click", () => closeModal());
 
     confirmBtn.addEventListener("click", async () => {
       if (saving) return;

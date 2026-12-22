@@ -155,7 +155,7 @@ def test_puller_scoped_to_custom_provider():
     assert "addModelBtn.after(contextBtn, pullBtn)" in src
     assert "openContextThresholdModal" in src
     assert "reconcileLimitState" in src
-    assert "恢复本供应商全部" in src
+    assert "恢复本供应商" in src
 
 
 def test_context_threshold_math_runtime():
