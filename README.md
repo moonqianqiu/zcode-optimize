@@ -1,16 +1,17 @@
 # ⚡️ ZCode Optimize（Windows 版）
 
-一次 `app.asar` 注入，给 ZCode 增加三件事：
+一次注入（`app.asar` + Agent 运行时 `zcode.cjs`），给 ZCode 增加四件事：
 
 1. **自动拉取模型**：在自定义供应商里点一下按钮，拉取 `/models`、勾选后写回配置并刷新界面。
 2. **批量调整压缩阈值**：按真实窗口比例或固定阈值设置自动压缩触发点，提前压缩以保护模型注意力。
-3. **长会话卡顿缓解**：合并高频刷新、拦住大历史会话的一次性全量补拉。
+3. **记忆白名单**：记忆页新增白名单开关，只让指定项目启用工作区记忆，临时对话始终不启用。
+4. **长会话卡顿缓解**：合并高频刷新、拦住大历史会话的一次性全量补拉。
 
 <p align="center">
   <img src="./assets/model-list-and-button.png" alt="模型列表与自动拉取按钮" width="80%" />
 </p>
 
-> **个人项目，可能缺乏维护。** 这是一个 Windows 下的个人整合版，把模型拉取和长会话卡顿缓解放进同一次注入。
+> **个人项目，可能缺乏维护。** 这是一个 Windows 下的个人整合版，把模型拉取、压缩阈值、记忆白名单和长会话卡顿缓解放进同一次注入。
 > 本项目不保证长期跟进上游更新，Issue / PR 可能很慢。
 >
 > 如果你只需要其中一项，建议优先使用仍在维护的上游：
@@ -33,6 +34,16 @@
 - **免 CORS**：拉取和读写配置走 Electron 主进程 IPC。
 - **一键还原**：随时恢复官方原版 `app.asar`。
 
+### 记忆白名单
+
+- 在「设置 → 记忆」的工作区记忆开关下方新增一行「记忆白名单」摘要；开启后点「管理」在弹窗里勾选最近项目和已有记忆项目，支持搜索。弹窗默认显示名称胶囊，点右上角图标可切换到详细列表。
+- 临时工作区（`~/.zcode\workspace` 下的路径）不会出现在列表中。
+- 白名单保存在 `%USERPROFILE%\.zcode\cli\memory-whitelist.json`（只有开关和项目路径，不存记忆正文）。
+- 首次打开时已有记忆的项目默认勾选；之后保存过手动选择就以保存结果为准。
+- 未勾选的项目、临时对话始终不启用记忆；总开关关闭时白名单不生效，保持 ZCode 原行为。
+- 开启白名单后，注入到 Agent 运行时 `resources/glm/zcode.cjs` 的一处判断会按当前工作区路径拦截记忆配置；新增/删除项目不会改动项目目录里的文件。
+- 新增会话生效；已打开的旧会话可能需要重新进入。
+
 ### 卡顿缓解（默认全开，零 UI）
 
 | 机制 | 做什么 | 关闭后 |
@@ -44,7 +55,7 @@
 
 ## 范围与取舍
 
-这是个人使用的精简整合版：只做模型拉取 + 两项卡顿缓解，不做角标、设置面板、滚动遮罩、日志泵、报告、检查更新、值守进程和实验性缓解。完整对照见 [`UPSTREAM.md`](UPSTREAM.md)。
+这是个人使用的精简整合版：做模型拉取、压缩阈值、记忆白名单 + 两项卡顿缓解，不做角标、设置面板、滚动遮罩、日志泵、报告、检查更新、值守进程和实验性缓解。完整对照见 [`UPSTREAM.md`](UPSTREAM.md)。
 
 ## 环境要求
 
@@ -56,7 +67,7 @@
 ## 使用
 
 ```bat
-python run.py --inject    :: 注入（模型拉取 + 卡顿缓解）
+python run.py --inject    :: 注入（模型拉取 + 压缩阈值 + 记忆白名单 + 卡顿缓解）
 python run.py --restore   :: 还原 ZCode 原版
 python run.py             :: 交互菜单
 ```
@@ -65,6 +76,7 @@ python run.py             :: 交互菜单
 
 - 注入/还原前请从托盘完全退出 ZCode。
 - 注入流程：备份 → 解包 → 注入 → 重新打包 → 校验 → 替换，需要几分钟。
+- 记忆白名单会额外写入 `resources/glm/zcode.cjs`，同一套备份/还原流程会一并处理。
 - 两个前端脚本同进同退：都通过语法检查、都写进 renderer、`index.html` 两个入口都在，才替换 asar。
 - 注入结束后自动清理临时目录 `%TEMP%\zcode_model_puller`。
 - ZCode 不在默认位置时，用环境变量指定：`set ZCODE_APP=D:\path\to\Zcode`。
@@ -125,8 +137,9 @@ __zcodeOptimizeOn()                          // 恢复默认全开
 
 - `.backup\app.asar.original.bak`
 - `.backup\app.asar.unpacked.original.bak`
+- `.backup\zcode.cjs.original.bak`（记忆白名单补丁对应的 Agent 运行时备份）
 
-`python run.py --restore` 会把两者恢复为原始状态。删除 `.backup\` 后需先重装或修复 ZCode 才能再次注入。
+`python run.py --restore` 会把它们恢复为原始状态。删除 `.backup\` 后需先重装或修复 ZCode 才能再次注入。
 
 还原只认本工具的备份，不做第三方注入的识别或共存处理。不要同时安装其他会改 `app.asar` 的插件。
 
@@ -138,12 +151,15 @@ zcode-optimize/
 ├── start.bat                   # Windows 启动器
 ├── inject_tool.py              # Windows 注入 / 还原
 ├── zcode-model-puller.js       # 模型拉取按钮与交互
+├── zcode-memory-whitelist.js   # 记忆页白名单卡片
 ├── zcode-optimize-core.js      # 卡顿缓解核心（渲染端）
 ├── tests/
 │   ├── test_core.py            # 注入与纯函数测试
 │   ├── optimize_core_smoke.mjs # 核心纯逻辑冒烟
 │   ├── puller_ipc_smoke.mjs    # 主进程配置读写冒烟
-│   └── puller_context_smoke.mjs # 压缩阈值换算与清理冒烟
+│   ├── puller_context_smoke.mjs # 压缩阈值换算与清理冒烟
+│   ├── memory_whitelist_smoke.mjs # 记忆白名单 IPC 冒烟
+│   └── memory_runtime_smoke.mjs   # 记忆白名单运行时匹配冒烟
 ├── tools/check_upstream.py     # 只读检查上游更新
 └── UPSTREAM.md                 # 上游台账与宿主契约
 ```

@@ -3,10 +3,11 @@
 """
 ZCode 界面注入与还原（Windows）
 
-- 在 main 进程注入 provider_config 读写与模型拉取 IPC
+- 在 main 进程注入 provider_config 读写、模型拉取与记忆白名单 IPC
 - 在 preload 进程扩展 window.zcode API
-- 在 renderer 进程注入「⚡️ 自动拉取模型」按钮与长会话卡顿缓解核心
-- 注入前完整备份 app.asar / app.asar.unpacked，随时可一键还原
+- 在 renderer 进程注入「⚡️ 自动拉取模型」按钮、压缩阈值弹窗、记忆白名单卡片与长会话卡顿缓解核心
+- 在 Agent 运行时 zcode.cjs 注入按工作区白名单控制记忆的补丁
+- 注入前完整备份 app.asar / app.asar.unpacked / zcode.cjs，随时可一键还原
 
 用法：
   python inject_tool.py             # 注入
@@ -28,6 +29,11 @@ INJECTION_MARKER = "zcode-model-puller.js"
 IPC_READ = "zcode:puller:read-provider-config"
 IPC_WRITE = "zcode:puller:write-provider-config"
 IPC_FETCH = "zcode:puller:fetch-models-from-url"
+IPC_MEMORY_GET = "zcode:memory:get-whitelist"
+IPC_MEMORY_SET = "zcode:memory:set-whitelist"
+
+# 注入到 Agent 运行时 zcode.cjs 的标记
+ZCODE_RUNTIME_MARKER = "/*zcode-memory-whitelist-runtime*/"
 
 # Windows 版 app.asar 里必须保持解包的文件：.node 原生模块、.dll、.exe（node-pty 等）。
 # asar CLI 重复传 --unpack 只会保留最后一个，所以必须合并成一个 glob。
@@ -36,16 +42,19 @@ UNPACK_GLOB = "**/{*.node,*.dll,*.exe}"
 SCRIPT_DIR = Path(__file__).resolve().parent
 PULLER_JS_FILE = SCRIPT_DIR / "zcode-model-puller.js"
 CORE_JS_FILE = SCRIPT_DIR / "zcode-optimize-core.js"
+MEMORY_JS_FILE = SCRIPT_DIR / "zcode-memory-whitelist.js"
 
 # (源文件, asar 内 renderer 文件名, 说明)
 RENDERER_ASSETS = (
     (PULLER_JS_FILE, "zcode-model-puller.js", "模型拉取按钮"),
     (CORE_JS_FILE, "zcode-optimize-core.js", "卡顿缓解核心"),
+    (MEMORY_JS_FILE, "zcode-memory-whitelist.js", "记忆白名单"),
 )
 # 经典脚本先执行，module 延后，两者互不依赖。
 SCRIPT_TAGS = (
     '<script src="./zcode-optimize-core.js"></script>',
     '<script type="module" src="./zcode-model-puller.js"></script>',
+    '<script type="module" src="./zcode-memory-whitelist.js"></script>',
 )
 
 TMP_DIR = Path(tempfile.gettempdir()) / "zcode_model_puller"
@@ -75,11 +84,13 @@ APP_DIR = find_app_dir()
 RESOURCES_DIR = APP_DIR / "resources" if APP_DIR else None
 ASAR_FILE = RESOURCES_DIR / "app.asar" if RESOURCES_DIR else None
 UNPACKED_DIR = RESOURCES_DIR / "app.asar.unpacked" if RESOURCES_DIR else None
+ZCODE_CJS_FILE = RESOURCES_DIR / "glm" / "zcode.cjs" if RESOURCES_DIR else None
 
 # 备份放在工具目录下的 .backup，不写进 ZCode 安装目录
 BACKUP_DIR = SCRIPT_DIR / ".backup"
 ASAR_BAK_FILE = BACKUP_DIR / "app.asar.original.bak"
 UNPACKED_BAK_DIR = BACKUP_DIR / "app.asar.unpacked.original.bak"
+ZCODE_CJS_BAK_FILE = BACKUP_DIR / "zcode.cjs.original.bak"
 
 
 def run(cmd):
@@ -103,6 +114,12 @@ def check_prerequisites():
         return False
     if not CORE_JS_FILE.is_file():
         print(f"❌ 找不到卡顿缓解脚本: {CORE_JS_FILE}")
+        return False
+    if not MEMORY_JS_FILE.is_file():
+        print(f"❌ 找不到记忆白名单脚本: {MEMORY_JS_FILE}")
+        return False
+    if not ZCODE_CJS_FILE or not ZCODE_CJS_FILE.is_file():
+        print(f"❌ 找不到 ZCode Agent 运行时: {ZCODE_CJS_FILE}")
         return False
     for exe in ("node", "npx"):
         if not shutil.which(exe):
@@ -253,6 +270,52 @@ def backup_asar():
         return False
 
 
+def zcode_cjs_patched():
+    if not ZCODE_CJS_FILE or not ZCODE_CJS_FILE.is_file():
+        return False
+    try:
+        return ZCODE_RUNTIME_MARKER in ZCODE_CJS_FILE.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def backup_zcode_cjs():
+    """单独备份 Agent 运行时；升级时以未注入文件刷新备份。"""
+    if not ZCODE_CJS_FILE or not ZCODE_CJS_FILE.is_file():
+        print(f"❌ 找不到 ZCode Agent 运行时: {ZCODE_CJS_FILE}")
+        return False
+    try:
+        patched = zcode_cjs_patched()
+        if not ZCODE_CJS_BAK_FILE.exists():
+            if patched:
+                print("❌ 当前 zcode.cjs 已被注入，但找不到原版备份。")
+                print(f"   备份目录: {BACKUP_DIR}")
+                print("   请先重装或修复 ZCode，再重新注入。")
+                return False
+            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ZCODE_CJS_FILE, ZCODE_CJS_BAK_FILE)
+            print(f"  ✅ Agent 运行时备份已保存: {ZCODE_CJS_BAK_FILE}")
+            return True
+
+        if patched:
+            if ZCODE_RUNTIME_MARKER in ZCODE_CJS_BAK_FILE.read_text(encoding="utf-8", errors="replace"):
+                print("❌ Agent 运行时备份无效（备份本身已被注入），请重装或修复 ZCode。")
+                return False
+            print(f"  ℹ️ 使用已有 Agent 运行时备份: {ZCODE_CJS_BAK_FILE}")
+            return True
+
+        # 当前是官方原版：大小变化说明 ZCode 升级过，刷新备份
+        if ZCODE_CJS_FILE.stat().st_size != ZCODE_CJS_BAK_FILE.stat().st_size:
+            print("📦 检测到 Agent 运行时已更新，正在刷新原版备份...")
+            shutil.copy2(ZCODE_CJS_FILE, ZCODE_CJS_BAK_FILE)
+        else:
+            print(f"  ℹ️ 使用已有 Agent 运行时备份: {ZCODE_CJS_BAK_FILE}")
+        return True
+    except OSError as exc:
+        print(f"❌ Agent 运行时备份失败（可能需要管理员权限）: {exc}")
+        return False
+
+
 def _copy_atomic(src, dst):
     tmp = dst.with_name(dst.name + ".puller.tmp")
     shutil.copy2(src, tmp)
@@ -288,6 +351,11 @@ def restore_asar():
         print("❌ 当前 app.asar 与备份不一致（可能 ZCode 已升级）。")
         print("   请先重装或修复 ZCode，避免还原成旧版本。")
         return False
+    # 预检查：zcode.cjs 已打补丁却没有原版备份时提前报错，避免只还原了一半就中断。
+    if ZCODE_CJS_FILE and ZCODE_CJS_FILE.is_file() and not ZCODE_CJS_BAK_FILE.exists() and zcode_cjs_patched():
+        print("❌ 找不到 Agent 运行时原版备份，无法撤销 zcode.cjs 补丁。")
+        print("   请重装或修复 ZCode，或从其它原版安装复制 resources/glm/zcode.cjs。")
+        return False
 
     print("🔄 正在还原 ZCode 核心包至原版...")
     try:
@@ -298,6 +366,9 @@ def restore_asar():
             shutil.copytree(UNPACKED_BAK_DIR, UNPACKED_DIR)
         else:
             print("  ℹ️ 未找到 app.asar.unpacked 备份，仅还原了 app.asar")
+        if ZCODE_CJS_FILE and ZCODE_CJS_FILE.is_file() and ZCODE_CJS_BAK_FILE.exists():
+            _copy_atomic(ZCODE_CJS_BAK_FILE, ZCODE_CJS_FILE)
+            print("  ✅ 已还原 Agent 运行时 zcode.cjs")
     except OSError as exc:
         print(f"❌ 还原失败: {exc}")
         return False
@@ -329,6 +400,100 @@ def derive_preload_anchor(content):
         return None, None, None
     ipc_var = max(counter.items(), key=lambda kv: kv[1])[0]
     return bridge_var, ipc_var, match.group(0)
+
+
+# --------------------------------------------------------------------------
+# zcode.cjs 运行时补丁：按工作区白名单决定是否向记忆运行时传 enabled:false
+# --------------------------------------------------------------------------
+
+ZCODE_RUNTIME_BLOCK_START = "/*zcode-memory-whitelist-runtime-start*/"
+ZCODE_RUNTIME_BLOCK_END = "/*zcode-memory-whitelist-runtime-end*/"
+
+ZCODE_RUNTIME_HELPER = r"""
+function __zcodeMemoryWhitelistAllows(workspacePath){
+try{
+var fs=require("node:fs"),path=require("node:path"),os=require("node:os");
+var file=path.join(os.homedir(),".zcode","cli","memory-whitelist.json");
+var raw;
+try{raw=fs.readFileSync(file,"utf8")}catch(e){return true}
+var state;
+try{state=JSON.parse(raw)}catch(e){return false}
+if(!state||state.enabled!==true)return true;
+var target=String(workspacePath||"").trim();
+if(!target)return false;
+target=path.resolve(target).toLowerCase();
+var roots=Array.isArray(state.projects)?state.projects:[];
+for(var i=0;i<roots.length;i++){
+var root=String(roots[i]||"").trim();
+if(!root)continue;
+root=path.resolve(root).toLowerCase();
+if(target===root||target.indexOf(root+path.sep)===0)return true;
+}
+return false;
+}catch(e){return true}
+}
+"""
+
+ZCODE_MEMORY_CONDITION_RE = re.compile(
+    r'([A-Za-z_$][\w$]*)\.memoryEnabled\?\{\}:\{memory:\{enabled:!1\}\}'
+)
+
+
+def build_zcode_runtime_block():
+    return (
+        ZCODE_RUNTIME_BLOCK_START
+        + ZCODE_RUNTIME_MARKER
+        + ZCODE_RUNTIME_HELPER.strip()
+        + ZCODE_RUNTIME_BLOCK_END
+    )
+
+
+def patch_zcode_content(content):
+    """给 zcode.cjs 注入白名单函数，并把 memoryEnabled 判断接上工作区路径。"""
+    block = build_zcode_runtime_block()
+    block_re = re.compile(
+        re.escape(ZCODE_RUNTIME_BLOCK_START) + r".*?" + re.escape(ZCODE_RUNTIME_BLOCK_END),
+        re.S,
+    )
+    if block_re.search(content):
+        content = block_re.sub(lambda _: block, content, count=1)
+    else:
+        anchor = '"use strict";'
+        idx = content.find(anchor)
+        if idx >= 0:
+            pos = idx + len(anchor)
+        else:
+            first_nl = content.find("\n")
+            pos = first_nl + 1 if first_nl >= 0 else 0
+        content = content[:pos] + block + content[pos:]
+
+    if "__zcodeMemoryWhitelistAllows(c.workspacePath)" in content:
+        return content
+
+    matches = ZCODE_MEMORY_CONDITION_RE.findall(content)
+    if len(matches) != 1:
+        raise ValueError(
+            f"zcode.cjs 中记忆开关锚点数量异常（找到 {len(matches)} 处），请先 --restore 或适配新版本"
+        )
+    content = ZCODE_MEMORY_CONDITION_RE.sub(
+        lambda m: (
+            m.group(1)
+            + ".memoryEnabled&&__zcodeMemoryWhitelistAllows(c.workspacePath)?{}:{memory:{enabled:!1}}"
+        ),
+        content,
+        count=1,
+    )
+    return content
+
+
+def verify_zcode_patch(content):
+    checks = {
+        "运行时白名单标记": ZCODE_RUNTIME_MARKER in content,
+        "白名单判断已接入": "__zcodeMemoryWhitelistAllows(c.workspacePath)" in content,
+    }
+    for name, passed in checks.items():
+        print(f"  {'✅' if passed else '❌'} {name}")
+    return all(checks.values())
 
 
 # --------------------------------------------------------------------------
@@ -443,7 +608,62 @@ return{success:!0,revision:hash(after)};
 }finally{release()}
 }catch(e){return{success:!1,error:String((e&&e.message)||e)}}}),
 @FETCH@
+@MEMORY@
 })(),
+"""
+
+MAIN_MEMORY_TEMPLATE = r"""
+const __zmemLoad=async()=>{
+let{default:fs}=await import("node:fs"),{default:path}=await import("node:path"),{default:os}=await import("node:os"),{createHash}=await import("node:crypto");
+let settingsFile=path.join(os.homedir(),".zcode","v2","setting.json");
+let stateFile=path.join(os.homedir(),".zcode","cli","memory-whitelist.json");
+let projectsRoot=path.join(os.homedir(),".zcode","cli","memories","projects");
+let workspaceRoot=path.join(os.homedir(),".zcode","workspace");
+let readJson=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){return d}};
+let isEphemeral=p=>{try{let rel=path.relative(workspaceRoot,path.resolve(String(p)));return !!rel&&!rel.startsWith("..")&&!path.isAbsolute(rel)}catch(e){return!1}};
+let slugFor=p=>{let base=path.basename(String(p).replace(/[\\/]+$/,"")).toLowerCase();return base.replace(/[^a-z0-9._-]+/g,"-").replace(/^-+|-+$/g,"")||"workspace"};
+let hashPath=p=>createHash("sha256").update(String(p).toLowerCase()).digest("hex").slice(0,16);
+let hasMemory=p=>{try{return fs.existsSync(path.join(projectsRoot,slugFor(p)+"-"+hashPath(p),"memory"))}catch(e){return!1}};
+return{fs,path,os,settingsFile,stateFile,readJson,slugFor,hashPath,hasMemory,isEphemeral};
+};
+@IPC@.handle("@IPC_MEMORY_GET@",async()=>{try{
+let{fs,path,settingsFile,stateFile,readJson,hasMemory,isEphemeral}=await __zmemLoad();
+let setting=readJson(settingsFile,{})||{};
+let stateExists=fs.existsSync(stateFile);
+let state=readJson(stateFile,{version:1,enabled:!1,projects:[]})||{};
+let initialized=stateExists&&state.initialized===true;
+let selected=Array.isArray(state.projects)?state.projects.map(String):[];
+let paths=[],seen=Object.create(null);
+let add=p=>{if(typeof p!=="string")return;let v=p.trim();if(!v||isEphemeral(v))return;let abs=path.resolve(v),key=abs.toLowerCase();if(seen[key])return;seen[key]=!0;paths.push(abs)};
+if(Array.isArray(setting.recentProjects))setting.recentProjects.forEach(add);
+if(Array.isArray(setting.lastWorkspaceSession))setting.lastWorkspaceSession.forEach(x=>{if(x&&x.kind==="local"&&typeof x.workspacePath==="string")add(x.workspacePath)});
+if(setting.lastActiveWorkspace&&typeof setting.lastActiveWorkspace.workspacePath==="string")add(setting.lastActiveWorkspace.workspacePath);
+selected.forEach(add);
+let projects=paths.map(p=>{
+let label=p.split(/[\\/]/).filter(Boolean).pop()||p;
+let hasMem=hasMemory(p);
+let selectedNow=selected.some(x=>path.resolve(String(x)).toLowerCase()===p.toLowerCase())||(!initialized&&hasMem);
+return{path:p,label,hasMemory:hasMem,selected:selectedNow};
+});
+return{success:!0,data:{memoryEnabled:setting.memoryEnabled===!0,whitelistEnabled:state.enabled===!0,projects}};
+}catch(e){return{success:!1,error:String(e)}}}),
+@IPC@.handle("@IPC_MEMORY_SET@",async(e,payload)=>{try{
+let{fs,path,stateFile}=await __zmemLoad();
+let input=payload&&typeof payload==="object"?payload:{};
+let enabled=input.enabled===!0;
+let rawProjects=Array.isArray(input.projects)?input.projects:[];
+let projects=[],seen=Object.create(null);
+for(let raw of rawProjects){if(typeof raw!=="string")continue;let s=raw.trim();if(!s)continue;let abs=path.resolve(s),key=abs.toLowerCase();if(seen[key])continue;seen[key]=!0;projects.push(abs)}
+let next={version:1,enabled,projects,initialized:!0,updatedAt:Date.now()};
+try{if(fs.existsSync(stateFile))fs.copyFileSync(stateFile,stateFile+".bak")}catch(e){}
+fs.mkdirSync(path.dirname(stateFile),{recursive:!0});
+let tmp=stateFile+"."+process.pid+"-"+Date.now()+"-"+Math.random().toString(36).slice(2)+".tmp";
+fs.writeFileSync(tmp,JSON.stringify(next,null,2),"utf8");
+let delays=[20,50,100,200],done=!1,last=null;
+for(let i=0;i<=delays.length;i++){try{fs.renameSync(tmp,stateFile);done=!0;break}catch(err){last=err;if(i>=delays.length||!err||["EPERM","EACCES","EBUSY"].indexOf(err.code)<0)break;await new Promise(r=>setTimeout(r,delays[i]))}}
+if(!done){try{fs.unlinkSync(tmp)}catch(e){}throw last||new Error("保存记忆白名单失败")}
+return{success:!0,data:next};
+}catch(e){return{success:!1,error:String(e)}}}),
 """
 
 
@@ -455,6 +675,14 @@ def build_main_patch(ipc_var):
         .strip()
         .rstrip(",")
     )
+    memory = (
+        MAIN_MEMORY_TEMPLATE
+        .strip()
+        .replace("@IPC@", ipc_var)
+        .replace("@IPC_MEMORY_GET@", IPC_MEMORY_GET)
+        .replace("@IPC_MEMORY_SET@", IPC_MEMORY_SET)
+        .rstrip(",")
+    )
     return (
         MAIN_PATCH_TEMPLATE
         .strip()
@@ -463,6 +691,7 @@ def build_main_patch(ipc_var):
         .replace("@IPC_READ@", IPC_READ)
         .replace("@IPC_WRITE@", IPC_WRITE)
         .replace("@FETCH@", fetch)
+        .replace("@MEMORY@", memory)
     )
 
 
@@ -472,11 +701,14 @@ def build_preload_patch(ipc_var):
         + f'readProviderConfigFile:s(()=>{ipc_var}.ipcRenderer.invoke("{IPC_READ}"),"readProviderConfigFile"),'
         + f'writeProviderConfigFile:s((t,n)=>{ipc_var}.ipcRenderer.invoke("{IPC_WRITE}",{{data:t,revision:n}}),"writeProviderConfigFile"),'
         + f'fetchModelsFromUrl:s((t,n)=>{ipc_var}.ipcRenderer.invoke("{IPC_FETCH}",{{baseUrl:t,apiKey:n}}),"fetchModelsFromUrl"),'
+        + f'getMemoryWhitelist:s(()=>{ipc_var}.ipcRenderer.invoke("{IPC_MEMORY_GET}"),"getMemoryWhitelist"),'
+        + f'setMemoryWhitelist:s(t=>{ipc_var}.ipcRenderer.invoke("{IPC_MEMORY_SET}",t),"setMemoryWhitelist"),'
     )
 
 
 PRELOAD_PATCH_RE = re.compile(
-    r'(?:' + re.escape(PRELOAD_PATCH_MARKER) + r')?readProviderConfigFile:s\(.*?"fetchModelsFromUrl"\),',
+    r'(?:' + re.escape(PRELOAD_PATCH_MARKER) + r')?readProviderConfigFile:s\(.*?"fetchModelsFromUrl"\),'
+    r'(?:getMemoryWhitelist:s\(.*?"getMemoryWhitelist"\),setMemoryWhitelist:s\(.*?"setMemoryWhitelist"\),)?',
     re.S,
 )
 MAIN_LEGACY_PATCH_RE = re.compile(
@@ -538,13 +770,16 @@ def verify_packed_asar(asar_path):
     unpacked_now = {path for path, entry in entries.items() if entry.get("unpacked")}
     missing_unpack = sorted(official_unpacked_files() - unpacked_now)
     index_html = read_file_from_asar(asar_path, "out/renderer/index.html")
+    preload_text = read_file_from_asar(asar_path, "out/preload/index.cjs")
+    main_text = read_file_from_asar(asar_path, "out/main/index.js")
 
     checks = {
         "renderer 模型拉取脚本": "out/renderer/zcode-model-puller.js" in entries,
         "renderer 卡顿缓解脚本": "out/renderer/zcode-optimize-core.js" in entries,
+        "renderer 记忆白名单脚本": "out/renderer/zcode-memory-whitelist.js" in entries,
         "原生模块保持 unpacked": not missing_unpack,
-        "preload 桥接": "readProviderConfigFile" in read_file_from_asar(asar_path, "out/preload/index.cjs"),
-        "main IPC": IPC_READ in read_file_from_asar(asar_path, "out/main/index.js"),
+        "preload 桥接": "readProviderConfigFile" in preload_text and "getMemoryWhitelist" in preload_text,
+        "main IPC": IPC_READ in main_text and IPC_MEMORY_GET in main_text,
         # 入口名与注入资源表同源，避免两处文件名漂移
         "index.html 入口": all(name in index_html for _, name, _ in RENDERER_ASSETS),
     }
@@ -595,6 +830,8 @@ def _install_injection():
         return False
     if not backup_asar():
         return False
+    if not backup_zcode_cjs():
+        return False
 
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     if WORK_DIR.exists():
@@ -630,7 +867,7 @@ def _install_injection():
             html_content.replace("</body>", f"  {block}\n  </body>"),
             encoding="utf-8",
         )
-    print("  ✅ 已挂载前端脚本（模型拉取 + 卡顿缓解）")
+    print("  ✅ 已挂载前端脚本（模型拉取 + 压缩阈值 + 记忆白名单 + 卡顿缓解）")
 
     # 2. preload：扩展 window.zcode（已注入旧版时替换本工具补丁）
     preload_content = preload_cjs.read_text(encoding="utf-8")
@@ -656,7 +893,21 @@ def _install_injection():
         return False
     print("  ✅ 已注册主进程 IPC（配置读写带文件锁、重试与校验）")
 
-    # 4. 重新打包
+    # 4. Agent 运行时：先准备好补丁并做语法校验，等 app.asar 成功落盘后再写入，避免半注入
+    zcode_content = ZCODE_CJS_FILE.read_text(encoding="utf-8")
+    try:
+        zcode_content = patch_zcode_content(zcode_content)
+    except ValueError as exc:
+        print(f"❌ {exc}")
+        return False
+    if not verify_zcode_patch(zcode_content):
+        return False
+    zcode_tmp = TMP_DIR / "zcode-memory.cjs"
+    zcode_tmp.write_text(zcode_content, encoding="utf-8")
+    if not syntax_check(zcode_tmp, "Agent 运行时"):
+        return False
+
+    # 5. 重新打包
     print("📦 正在重新打包 app.asar...")
     if TEMP_ASAR.exists():
         TEMP_ASAR.unlink()
@@ -681,7 +932,7 @@ def _install_injection():
         print("❌ 注入过程中 ZCode 被启动了，请完全退出后重试（原 app.asar 未被修改）")
         return False
 
-    # 5. 落盘：先 asar，再 unpacked 目录
+    # 6. 落盘：先 asar，再 unpacked 目录
     try:
         _replace_file(TEMP_ASAR, ASAR_FILE)
     except OSError as exc:
@@ -699,8 +950,17 @@ def _install_injection():
             print("   可运行 python inject_tool.py --restore 还原")
             return False
 
+    # 7. 落盘 Agent 运行时补丁（app.asar 已就绪，最后写，失败可重跑；原子替换）
+    try:
+        _copy_atomic(zcode_tmp, ZCODE_CJS_FILE)
+    except OSError as exc:
+        print(f"❌ 写入 Agent 运行时失败（可能需要管理员权限）: {exc}")
+        return False
+    print("  ✅ 已写入 Agent 运行时记忆白名单判断")
+
     print("\n🎉 注入成功！")
     print("💡 请完全退出 ZCode 后重新打开，进入「设置 → 模型设置 → 自定义供应商」查看新按钮。")
+    print("💡 记忆白名单在「设置 → 记忆」页；临时对话默认不启用记忆。")
     print("💡 卡顿缓解默认开启；Ctrl+Shift+I → Console 里用 __zcodeOptimizeStatus() 查看。")
     return True
 

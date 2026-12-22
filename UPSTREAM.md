@@ -67,6 +67,7 @@
 > 2026-12-07 在 4.2.0 上静态复核：上表挂点均在；`loadAllOlder` 形状不变，调用点仍只有 pane 的 `Ao`（分享补齐与 `v4-turn-navigator` 共用，后者仍把 `not-enough-queries` 当终态）；`index.html` 仍有 `</body>`、无 CSP。
 > 2026-12-20 在 4.2.1 上静态复核：上表挂点均仍在；`loadAllOlder` 仍保留 `stale` / `not-enough-queries` / `hydrated` / `retryable-failure` 返回形状（新增 `turnNavigatorHydrationTerminal` 记忆化，已补拉终态直接复用，不影响大历史拦截）；智谱账号供应商页同样渲染 `model-provider-add-model-button` 但不渲染 `model-provider-base-url-input`。上游 GitHub API 本次网络不可达，改用 `git ls-remote` 核对两个仓库 HEAD 均与基线一致（lagfix `21399fc` / model-puller `f221eb9`），无新提交需要吸收。
 > 2026-12-22 本地新增「压缩阈值」功能：从 `resources/glm/zcode.cjs`（4.2.1）确认自动压缩公式为 `outputReserve = min(maxOutputTokens ?? 32000, max(21000, floor(contextWindow * 0.08)))`、`threshold = contextWindow - outputReserve - 13000`；插件据此从目标阈值反算 `properties.contextWindow`，阈值记录放在渲染端 localStorage，不修改 ZCode 运行时与宿主契约。
+> 2026-12-22 本地新增「记忆白名单」：ZCode 4.2.1 的会话配置里记忆开关由 `i.memoryEnabled ? {} : {memory:{enabled:false}}` 决定；插件在 `resources/glm/zcode.cjs` 注入一处判断，改为同时检查当前 `c.workspacePath` 是否命中 `~/.zcode/cli/memory-whitelist.json`。未命中或临时对话传空路径时不注入记忆；白名单关闭/文件不存在时保持原行为。注入工具同步备份和还原 `zcode.cjs`。
 
 ## 吸收记录
 

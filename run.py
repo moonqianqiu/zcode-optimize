@@ -4,7 +4,7 @@
 ZCode Optimize - Windows 注入工具入口
 
 用法：
-  python run.py --inject    # 注入模型拉取按钮 + 卡顿缓解
+  python run.py --inject    # 注入模型拉取 + 压缩阈值 + 记忆白名单 + 卡顿缓解
   python run.py --restore   # 还原 ZCode 原版
   python run.py             # 交互菜单
 """
@@ -26,7 +26,7 @@ def main():
         print("\n" + "=" * 50)
         print("  🛠️  ZCode Optimize - Windows 注入工具")
         print("=" * 50)
-        print("  [1] 注入模型拉取按钮 + 卡顿缓解")
+        print("  [1] 注入模型拉取 + 压缩阈值 + 记忆白名单 + 卡顿缓解")
         print("  [2] 还原 ZCode 原版")
         print("  [q] 退出")
         print("=" * 50)

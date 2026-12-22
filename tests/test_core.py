@@ -97,12 +97,16 @@ def test_build_patches():
     main_patch = inject_tool.build_main_patch("ipc")
     assert 'ipc.handle("zcode:puller:read-provider-config"' in main_patch
     assert 'ipc.handle("zcode:puller:fetch-models-from-url"' in main_patch
+    assert 'ipc.handle("zcode:memory:get-whitelist"' in main_patch
+    assert 'ipc.handle("zcode:memory:set-whitelist"' in main_patch
     # 模型元数据随拉取结果一起返回，供前端自动填充上下文/思考档位/能力
     assert "context_window" in main_patch
     assert "reasoning_levels" in main_patch
     assert "meta:meta" in main_patch
     preload_patch = inject_tool.build_preload_patch("ipc")
     assert 'ipc.ipcRenderer.invoke("zcode:puller:write-provider-config"' in preload_patch
+    assert 'ipc.ipcRenderer.invoke("zcode:memory:get-whitelist"' in preload_patch
+    assert 'ipc.ipcRenderer.invoke("zcode:memory:set-whitelist"' in preload_patch
     assert "readProviderConfigFile" in preload_patch
     assert "revision:n" in preload_patch
     # 读写配置带锁、重试、备份与回读校验
@@ -110,6 +114,7 @@ def test_build_patches():
     assert ".lock" in main_patch
     assert "conflict:!0" in main_patch
     assert "puller.bak" in main_patch
+    assert "memory-whitelist.json" in main_patch
 
 
 def test_patch_replace_is_idempotent():
@@ -156,6 +161,69 @@ def test_puller_scoped_to_custom_provider():
     assert "openContextThresholdModal" in src
     assert "reconcileLimitState" in src
     assert "恢复本供应商" in src
+
+
+def test_memory_whitelist_wiring():
+    src = inject_tool.MEMORY_JS_FILE.read_text(encoding="utf-8")
+    assert 'data-testid="settings-memory-switch"' in src
+    assert "getMemoryWhitelist" in src
+    assert "setMemoryWhitelist" in src
+    assert "临时对话始终不启用" in src
+    main_patch = inject_tool.build_main_patch("ipc")
+    assert "memory-whitelist.json" in main_patch
+    assert "recentProjects" in main_patch
+    assert "lastWorkspaceSession" in main_patch
+    preload_patch = inject_tool.build_preload_patch("ipc")
+    assert "getMemoryWhitelist" in preload_patch
+    assert "setMemoryWhitelist" in preload_patch
+
+
+def test_memory_whitelist_ipc_runtime(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        return
+    patch_file = tmp_path / "main-patch.js"
+    patch_file.write_text(inject_tool.build_main_patch("ipc"), encoding="utf-8")
+    home = tmp_path / "home"
+    smoke = inject_tool.SCRIPT_DIR / "tests" / "memory_whitelist_smoke.mjs"
+    res = subprocess.run(
+        [node, str(smoke), str(patch_file), str(home)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_memory_runtime_helper(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        return
+    helper = tmp_path / "runtime-helper.js"
+    helper.write_text(inject_tool.ZCODE_RUNTIME_HELPER, encoding="utf-8")
+    home = tmp_path / "home"
+    smoke = inject_tool.SCRIPT_DIR / "tests" / "memory_runtime_smoke.mjs"
+    res = subprocess.run(
+        [node, str(smoke), str(helper), str(home)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_zcode_runtime_patch():
+    sample = (
+        '#!/usr/bin/env node\n"use strict";\n'
+        'function build(i,c){return {...i.memoryEnabled?{}:{memory:{enabled:!1}},workingDirectory:c.workspacePath}}\n'
+    )
+    patched = inject_tool.patch_zcode_content(sample)
+    assert inject_tool.ZCODE_RUNTIME_MARKER in patched
+    assert "__zcodeMemoryWhitelistAllows(c.workspacePath)" in patched
+    assert inject_tool.patch_zcode_content(patched) == patched
+
+    try:
+        inject_tool.patch_zcode_content('const x = { memoryEnabled: true };')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("缺少记忆开关锚点时应当报错")
 
 
 def test_context_threshold_math_runtime():
@@ -205,7 +273,7 @@ def test_backup_goes_to_backup_dir(tmp_path, monkeypatch):
 
 def test_renderer_assets_are_wired():
     names = [name for _, name, _ in inject_tool.RENDERER_ASSETS]
-    assert names == ["zcode-model-puller.js", "zcode-optimize-core.js"]
+    assert names == ["zcode-model-puller.js", "zcode-optimize-core.js", "zcode-memory-whitelist.js"]
     for src, _, _ in inject_tool.RENDERER_ASSETS:
         assert src.is_file()
         assert src.stat().st_size > 0
@@ -213,7 +281,9 @@ def test_renderer_assets_are_wired():
     tags = inject_tool.SCRIPT_TAGS
     core_tag = next(t for t in tags if "zcode-optimize-core.js" in t)
     puller_tag = next(t for t in tags if "zcode-model-puller.js" in t)
+    memory_tag = next(t for t in tags if "zcode-memory-whitelist.js" in t)
     assert 'type="module"' not in core_tag
     assert 'type="module"' in puller_tag
+    assert 'type="module"' in memory_tag
     # 经典脚本先执行，module 延后
-    assert tags.index(core_tag) < tags.index(puller_tag)
+    assert tags.index(core_tag) < tags.index(puller_tag) < tags.index(memory_tag)
