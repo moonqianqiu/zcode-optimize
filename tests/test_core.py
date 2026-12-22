@@ -173,6 +173,8 @@ def test_memory_whitelist_wiring():
     assert "memory-whitelist.json" in main_patch
     assert "recentProjects" in main_patch
     assert "lastWorkspaceSession" in main_patch
+    assert "tasks-index.sqlite" in main_patch
+    assert "project_roots" in main_patch
     preload_patch = inject_tool.build_preload_patch("ipc")
     assert "getMemoryWhitelist" in preload_patch
     assert "setMemoryWhitelist" in preload_patch

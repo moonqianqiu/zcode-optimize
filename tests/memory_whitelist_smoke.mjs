@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 
 const patchPath = process.argv[2];
@@ -28,6 +29,8 @@ mkdirSync(path.join(zcodeDir, "cli"), { recursive: true });
 const projectA = path.join(home, "work", "alpha");
 const projectB = path.join(home, "work", "beta");
 const ephemeral = path.join(home, ".zcode", "workspace", "temp-session");
+const autoProject = path.join(home, ".zcode", "workspace", "auto-project");
+mkdirSync(autoProject, { recursive: true });
 const memoryDir = path.join(
   zcodeDir,
   "cli",
@@ -37,6 +40,21 @@ const memoryDir = path.join(
   "memory"
 );
 mkdirSync(memoryDir, { recursive: true });
+
+const indexFile = path.join(zcodeDir, "v2", "tasks-index.sqlite");
+const db = new DatabaseSync(indexFile);
+db.exec("create table projects (project_id text, name text, deleted integer)");
+db.exec("create table project_roots (project_id text, root_path text)");
+const insertProject = db.prepare("insert into projects values (?, ?, 0)");
+const insertRoot = db.prepare("insert into project_roots values (?, ?)");
+insertProject.run("a", "Alpha 项目");
+insertRoot.run("a", projectA);
+insertProject.run("b", "Beta 项目");
+insertRoot.run("b", projectB);
+insertProject.run("auto", "自动项目");
+insertRoot.run("auto", autoProject);
+db.close();
+
 const setting = {
   memoryEnabled: true,
   recentProjects: [ephemeral, projectA, projectB],
@@ -52,8 +70,23 @@ assert.equal(initial.data.memoryEnabled, true);
 assert.equal(initial.data.whitelistEnabled, false);
 assert.deepEqual(
   initial.data.projects.map((p) => p.path).sort(),
-  [projectA, projectB].sort(),
-  "recent projects are listed once"
+  [projectA, projectB, autoProject].sort(),
+  "ZCode 项目库优先，自动 workspace 项目保留，纯临时路径过滤"
+);
+assert.equal(
+  initial.data.projects.find((p) => p.path === projectA).label,
+  "Alpha 项目",
+  "项目名来自 projects.name，而不是目录名"
+);
+assert.equal(
+  initial.data.projects.find((p) => p.path === autoProject).label,
+  "自动项目",
+  "没有源文件夹的自动目录仍是项目"
+);
+assert.equal(
+  initial.data.projects.some((p) => p.path === ephemeral),
+  false,
+  "不在项目库里的 workspace 临时路径被过滤"
 );
 assert.equal(
   initial.data.projects.find((p) => p.path === projectA).selected,

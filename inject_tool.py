@@ -617,32 +617,65 @@ const __zmemLoad=async()=>{
 let{default:fs}=await import("node:fs"),{default:path}=await import("node:path"),{default:os}=await import("node:os"),{createHash}=await import("node:crypto");
 let settingsFile=path.join(os.homedir(),".zcode","v2","setting.json");
 let stateFile=path.join(os.homedir(),".zcode","cli","memory-whitelist.json");
+let projectsIndex=path.join(os.homedir(),".zcode","v2","tasks-index.sqlite");
 let projectsRoot=path.join(os.homedir(),".zcode","cli","memories","projects");
 let workspaceRoot=path.join(os.homedir(),".zcode","workspace");
 let readJson=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){return d}};
 let isEphemeral=p=>{try{let rel=path.relative(workspaceRoot,path.resolve(String(p)));return !!rel&&!rel.startsWith("..")&&!path.isAbsolute(rel)}catch(e){return!1}};
-let slugFor=p=>{let base=path.basename(String(p).replace(/[\\/]+$/,"")).toLowerCase();return base.replace(/[^a-z0-9._-]+/g,"-").replace(/^-+|-+$/g,"")||"workspace"};
+let slugFor=p=>{let base=path.basename(String(p).replace(/[\\/]+$/,"")).toLowerCase();let t=base.replace(/[^a-z0-9._-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,48);return t||"project"};
 let hashPath=p=>createHash("sha256").update(String(p).toLowerCase()).digest("hex").slice(0,16);
 let hasMemory=p=>{try{return fs.existsSync(path.join(projectsRoot,slugFor(p)+"-"+hashPath(p),"memory"))}catch(e){return!1}};
-return{fs,path,os,settingsFile,stateFile,readJson,slugFor,hashPath,hasMemory,isEphemeral};
+let readIndexProjects=async()=>{
+let out=[];
+try{
+if(!fs.existsSync(projectsIndex))return out;
+let{DatabaseSync}=await import("node:sqlite");
+let db;
+try{db=new DatabaseSync(projectsIndex,{readOnly:!0})}catch(e){db=new DatabaseSync(projectsIndex)}
+try{
+let rows=db.prepare("select p.name,pr.root_path from projects p join project_roots pr on pr.project_id=p.project_id where p.deleted=0").all();
+for(let row of rows){
+let root=row&&typeof row.root_path==="string"?row.root_path.trim():"";
+if(!root)continue;
+let name=row&&typeof row.name==="string"&&row.name.trim()?row.name.trim():path.basename(root);
+out.push({path:root,name});
+}
+}finally{db.close()}
+}catch(e){}
+return out;
+};
+return{fs,path,os,settingsFile,stateFile,readJson,slugFor,hashPath,hasMemory,isEphemeral,readIndexProjects};
 };
 @IPC@.handle("@IPC_MEMORY_GET@",async()=>{try{
-let{fs,path,settingsFile,stateFile,readJson,hasMemory,isEphemeral}=await __zmemLoad();
+let{fs,path,settingsFile,stateFile,readJson,hasMemory,isEphemeral,readIndexProjects}=await __zmemLoad();
 let setting=readJson(settingsFile,{})||{};
 let stateExists=fs.existsSync(stateFile);
 let state=readJson(stateFile,{version:1,enabled:!1,projects:[]})||{};
 let initialized=stateExists&&state.initialized===true;
 let selected=Array.isArray(state.projects)?state.projects.map(String):[];
-let paths=[],seen=Object.create(null);
-let add=p=>{if(typeof p!=="string")return;let v=p.trim();if(!v||isEphemeral(v))return;let abs=path.resolve(v),key=abs.toLowerCase();if(seen[key])return;seen[key]=!0;paths.push(abs)};
-if(Array.isArray(setting.recentProjects))setting.recentProjects.forEach(add);
+let selectedSet=Object.create(null);
+for(let x of selected)selectedSet[path.resolve(String(x)).toLowerCase()]=!0;
+let indexProjects=await readIndexProjects();
+let paths=[],labels=Object.create(null),seen=Object.create(null);
+let add=(p,label,allowEphemeral)=>{
+if(typeof p!=="string")return;
+let v=p.trim();if(!v)return;
+if(!allowEphemeral&&isEphemeral(v))return;
+let abs=path.resolve(v),key=abs.toLowerCase();
+if(seen[key])return;
+seen[key]=!0;paths.push(abs);
+if(label)labels[key]=label;
+};
+for(let item of indexProjects)add(item.path,item.name,!0);
+if(Array.isArray(setting.recentProjects))setting.recentProjects.forEach(p=>add(p));
 if(Array.isArray(setting.lastWorkspaceSession))setting.lastWorkspaceSession.forEach(x=>{if(x&&x.kind==="local"&&typeof x.workspacePath==="string")add(x.workspacePath)});
 if(setting.lastActiveWorkspace&&typeof setting.lastActiveWorkspace.workspacePath==="string")add(setting.lastActiveWorkspace.workspacePath);
-selected.forEach(add);
+selected.forEach(p=>add(p));
 let projects=paths.map(p=>{
-let label=p.split(/[\\/]/).filter(Boolean).pop()||p;
+let key=p.toLowerCase();
+let label=labels[key]||p.split(/[\\/]/).filter(Boolean).pop()||p;
 let hasMem=hasMemory(p);
-let selectedNow=selected.some(x=>path.resolve(String(x)).toLowerCase()===p.toLowerCase())||(!initialized&&hasMem);
+let selectedNow=!!selectedSet[key]||(!initialized&&hasMem);
 return{path:p,label,hasMemory:hasMem,selected:selectedNow};
 });
 return{success:!0,data:{memoryEnabled:setting.memoryEnabled===!0,whitelistEnabled:state.enabled===!0,projects}};
