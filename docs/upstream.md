@@ -9,7 +9,7 @@
 | [HHQ-666/zcode-model-puller](https://github.com/HHQ-666/zcode-model-puller) | Windows 精简版的上游 | `f221eb9` | `f221eb9ad2ec6cff5fb3ac642021717650bd858e` | 2026-11-26 |
 | [ck-ys/zcode-lagfix](https://github.com/ck-ys/zcode-lagfix) | 卡顿缓解参考实现 | `0.4.6` | `21399fc3463a74ea4cc60c4c8284411c9c3cf49f` | 2026-12-06 |
 
-基线存在 [`.upstream.json`](.upstream.json)。
+基线存在 [`../.upstream.json`](../.upstream.json)。
 
 ## 本地 ↔ 上游映射
 
